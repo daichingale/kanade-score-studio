@@ -1845,6 +1845,89 @@
     }
     const del=document.createElement('button');del.className='delete';del.textContent='× この音符・休符を削除';del.onclick=()=>attempt(deleteSelected);host.appendChild(del);
   }
+
+  // Drum Studio uses the existing score as its single source of truth.
+  let drumGridDen=16, drumGridPanel=null;
+  const drumKitRows=[
+    ['G',5,'HI-HAT','#d4ac22'],['A',5,'CRASH','#9c9ca5'],['F',5,'RIDE','#d65c9d'],
+    ['E',5,'TOM 1','#3181db'],['D',5,'TOM 2','#34a958'],['A',4,'TOM 3','#8059d8'],
+    ['C',5,'SNARE','#d84040'],['F',4,'KICK','#ed8429']
+  ];
+  function drumGridRows(part){
+    const name=C.soundName(part);
+    if(part.instrumentKey==='drumSet'||name==='ドラムセット')return drumKitRows;
+    const kit=window.KanadePercussion.preset(name);
+    const colors=['#df4646','#ef942c','#4ea76a','#4289dd','#8861d8'];
+    if(kit)return kit.pads.map(([step,label],i)=>[step,4,label,colors[i%colors.length]]);
+    return [['C',4,'打面','#4186d8']];
+  }
+  function drumPitchMatches(p,row){return p.step===row[0]&&p.octave===row[1]&&p.alter===0;}
+  function toggleDrumGridHit(mi,tick,row){
+    if(voiceScope||staffScope||score.clef!=='percussion')throw Error('第1声部の打楽器パートで編集してください');
+    const span=C.eventSpans(score,mi,false).find(s=>s.start<=tick&&tick<s.end);
+    const pitch={step:row[0],octave:row[1],alter:0};
+    if(span?.event.type==='note'){
+      if(span.start!==tick||span.event.tieStart||span.event.tieStop||span.event.tuplet)throw Error('持続音・タイ・連符は五線譜で編集してください');
+      const old=span.event,exists=old.pitches.some(p=>drumPitchMatches(p,row));
+      const pitches=exists?old.pitches.filter(p=>!drumPitchMatches(p,row)):C.normalizeChord([...old.pitches,pitch]);
+      const next=C.changeEvent(score,old.id,e=>pitches.length?{...e,pitches}:{...C.makeRest(e.den,e.dots),id:e.id});
+      commit(next,'ドラムグリッド',pitches.length?old.id:null,mi,{mi,index:span.index});
+      return;
+    }
+    if(span?.event.tuplet)throw Error('連符は五線譜で編集してください');
+    const hit=C.makeNote(pitch,drumGridDen);
+    const next=C.placeEventAt(score,mi,tick,hit,{overwrite:false});
+    commit(next,'ドラムグリッド',hit.id,mi);
+  }
+  function renderDrumGrid(){
+    const part=canonicalPart();
+    if(!drumGridPanel){
+      const panel=document.createElement('details');panel.id='drumStudioGrid';panel.open=true;
+      panel.style.cssText='background:#17191e;color:#f5f5f7;border-radius:10px;padding:9px 12px;flex:0 0 auto;max-height:38vh;overflow:auto;margin:4px 8px;font:13px system-ui';
+      const summary=document.createElement('summary');summary.textContent='DRUM STUDIO · 打楽器グリッド';summary.style.cssText='cursor:pointer;font-weight:700;letter-spacing:.06em';panel.append(summary);
+      const body=document.createElement('div');body.id='drumStudioBody';panel.append(body);
+      $('scoreScroll').after(panel);drumGridPanel=panel;
+    }
+    drumGridPanel.hidden=part.clef!=='percussion';
+    if(drumGridPanel.hidden)return;
+    const body=$('drumStudioBody'),mi=Math.min(caret.mi,part.measures.length-1);
+    if(mi<0)return;
+    const rows=drumGridRows(part),cap=C.barTicks(part,mi),unit=C.WHOLE/drumGridDen,count=Math.ceil(cap/unit),beat=C.WHOLE/C.timeAt(part,mi).den;
+    const spans=C.eventSpans(part,mi,false),events=new Map(spans.map(s=>[s.start,s.event]));
+    const make=(tag,label)=>{const n=document.createElement(tag);if(label!==undefined)n.textContent=label;return n;};
+    const controls=make('div');controls.style.cssText='display:flex;gap:7px;align-items:center;flex-wrap:wrap;margin:8px 0';
+    const btn=(label,fn)=>{const n=make('button',label);n.type='button';n.style.cssText='background:#30343c;color:white;border:1px solid #4b505b;border-radius:5px;padding:4px 9px;min-height:30px';n.onclick=fn;return n;};
+    const prev=btn('‹',()=>attempt(()=>focusEntry(mi-1,0))),next=btn('›',()=>attempt(()=>focusEntry(mi+1,0)));
+    prev.disabled=mi===0;next.disabled=mi===part.measures.length-1;
+    const select=make('select');select.setAttribute('aria-label','グリッド音価');select.style.cssText='background:#30343c;color:white;padding:4px;border-radius:5px';
+    for(const d of [8,16,32]){const o=make('option',d+'分音符');o.value=String(d);select.append(o);}
+    select.value=String(drumGridDen);select.onchange=()=>{drumGridDen=Number(select.value);renderDrumGrid();};
+    controls.append(prev,make('strong',(mi+1)+' / '+part.measures.length+' 小節'),next,select);
+    const scroll=make('div');scroll.style.cssText='overflow-x:auto;overscroll-behavior-x:contain';
+    const table=make('div');table.style.cssText='display:grid;gap:3px;grid-template-columns: minmax(82px,auto) repeat('+count+',minmax(31px,1fr));min-width:max-content';
+    table.append(make('span','楽器 / 打面'));
+    for(let i=0;i<count;i++){
+      const t=i*unit,mark=make('span',t%beat===0?String(1+t/beat):'·');
+      mark.style.cssText='text-align:center;color:#c9cbd1;font-size:11px';table.append(mark);
+    }
+    for(const row of rows){
+      const label=make('span',row[2]);label.style.cssText='align-self:center;white-space:nowrap;font-size:12px;color:'+row[3];table.append(label);
+      for(let i=0;i<count;i++){
+        const tick=i*unit,event=events.get(tick),hit=event?.type==='note'&&event.pitches.some(p=>drumPitchMatches(p,row));
+        const b=btn(hit?'●':'',()=>attempt(()=>toggleDrumGridHit(mi,tick,row)));
+        b.disabled=!!voiceScope||!!staffScope||tick+unit>cap;
+        b.setAttribute('aria-label',row[2]+' '+(i+1)+' ステップ');b.setAttribute('aria-pressed',String(!!hit));
+        b.style.cssText='min-width:31px;min-height:30px;padding:0;border-radius:4px;color:white;border:1px solid '+(tick%beat===0?'#747984':'#3c4049')+';background:'+(hit?row[3]:'#282c34');
+        table.append(b);
+      }
+    }
+    scroll.append(table);
+    const hint=make('small','タップで入力・消去。既存の音価と他の打面を保持します。');
+    hint.style.cssText='display:block;margin-top:6px;color:#bfc2cb';
+    if(spans.some(s=>s.event.type==='note'&&(s.start%unit!==0||s.event.pitches.some(p=>!rows.some(row=>drumPitchMatches(p,row))))))hint.textContent+=' グリッド外の音符は五線譜で編集してください。';
+    body.replaceChildren(controls,scroll,hint);
+  }
+
   function render() {
     verticalNavigationTick=null;
     if(mobileChord&&(mobileChord.score!==score||mobileChord.mi!==caret.mi||selectionRange||rangeDirection))mobileChord=null;
@@ -1907,6 +1990,7 @@
     $('pasteSelection').disabled=!canPasteSelection();
     $('selectionInfo').textContent=selectionRange?`${selectionLabel()}を選択`:getSelected()?'音符・休符を選択':'カーソル位置から編集';
     renderTools();renderInspector();updateGhost();renderEnsemble();refreshOverview();renderRangeDirection();transport?.refresh();
+    renderDrumGrid();
     if($('sparkDialog')?.open)sparkUI?.refreshPhrases?.();
   }
   function setMode(mode) {
