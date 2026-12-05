@@ -404,7 +404,7 @@
     $('soundPreview').disabled=status.kind==='missing';
     if(percussion&&map.dataset.instrument!==name){
       map.dataset.instrument=name;
-      $('percussionPads').innerHTML=percussion.pads.map(([step,label,icon])=>`<button data-drum-step="${step}" title="${label}を入力（${step}）">${window.KanadeIcons.svg(icon||percussion.icon)}<span>${label}<kbd>${step}</kbd></span></button>`).join('');
+      $('percussionPads').innerHTML=percussion.pads.map(([step,label,icon,octave=4])=>`<button data-drum-step="${step}" data-drum-octave="${octave}" title="${label}を入力（${step}）">${window.KanadeIcons.svg(icon||percussion.icon)}<span>${label}<kbd>${step}</kbd></span></button>`).join('');
     }
     if(!$('durations').children.length)$('durations').innerHTML=C.DENOMS.map((d,i)=>`<button data-den="${d}" class="${d===den?'active':''}" title="1/${d}音符 [${7-i}]" aria-keyshortcuts="${7-i}"><span class="glyph">${R.toolGlyph(d)}</span><small>${d===1?'全':d===2?'2分':d===4?'4分':d===8?'8分':d+'分'} <kbd>[${7-i}]</kbd></small></button>`).join('');
     $('durations').querySelectorAll('[data-den]').forEach(b=>b.classList.toggle('active',Number(b.dataset.den)===den));
@@ -3632,7 +3632,7 @@
     $('transposition').innerHTML=Object.entries(C.TRANSPOSITIONS).map(([key,t])=>`<option value="${key}">${t.label}</option>`).join('');
     $('soundPreview').innerHTML=window.KanadeIcons.svg('speaker')+'音色を試聴';
     $('soundPreview').onclick=()=>{stopAudio();sound.audition(getSelected()?.event.type==='note'?getSelected().event.pitches:[{step:'C',octave:4,alter:0}],C.soundName(score),C.soundingOffset(score)).catch(e=>showToast(e.message,true));};
-    $('percussionPads').onclick=e=>{const pad=e.target.closest('[data-drum-step]');if(!pad)return;setOctave(4);alter='0';chordMode=false;insert('note',pad.dataset.drumStep);};
+    $('percussionPads').onclick=e=>{const pad=e.target.closest('[data-drum-step]');if(!pad)return;setOctave(Number(pad.dataset.drumOctave)||4);alter='0';chordMode=false;insert('note',pad.dataset.drumStep);};
     $('copySelection').onclick=()=>attempt(()=>copySelection());
     $('cutSelection').onclick=()=>attempt(()=>copySelection(true));
     $('pasteSelection').onclick=()=>attempt(pasteSelection);
