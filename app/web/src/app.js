@@ -1877,7 +1877,7 @@
     if(span?.event.tuplet)throw Error('連符は五線譜で編集してください');
     const hit=C.makeNote(pitch,drumGridDen);
     const next=C.placeEventAt(score,mi,tick,hit,{overwrite:false});
-    commit(next,'ドラムグリッド',hit.id,mi);
+    commit(next.score,'ドラムグリッド',hit.id,mi);
   }
   function renderDrumGrid(){
     const part=canonicalPart();
