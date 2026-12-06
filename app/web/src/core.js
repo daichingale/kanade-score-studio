@@ -402,7 +402,7 @@
   }
   function normalPitch(p) {
     if (!p || !STEPS.includes(p.step) || !Number.isInteger(p.octave) || p.octave < 0 || p.octave > 8 || !Number.isInteger(p.alter) || p.alter < -2 || p.alter > 2) throw new Error('音高が正しくありません');
-    if(p.sticking!==undefined&&!['R','L','K','RF','LF'].includes(p.sticking))throw Error('スティッキングが不正です');
+    if(p.sticking!==undefined&&!['R','L','r','l','K','RF','LF','k','rf','lf'].includes(p.sticking))throw Error('スティッキングが不正です');
     return { id:p.id || uid(), step:p.step, alter:p.alter, octave:p.octave,...(p.sticking?{sticking:p.sticking}:{}) };
   }
   function pitchMidi(p) { return (p.octave+1)*12 + NOTES[p.step] + p.alter; }
