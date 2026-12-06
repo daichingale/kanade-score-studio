@@ -43,10 +43,13 @@
       const previousByPitch=new Map();
       for(const event of events){
         const start=Math.round(event.start),end=Math.max(start+1,Math.round(event.end));
-        const velocity=Math.round(Math.min(127,Math.max(1,75*event.emphasis)));
-        const pitches=new Set(event.pitches.map(pitch=>Math.min(127,Math.max(0,drums?
-          X.percussionMidi(instrument,pitch):C.pitchMidi(pitch)+event.offset))));
-        for(const midi of pitches){
+        const pitches=new Map();
+        for(const pitch of event.pitches){
+          const midi=Math.min(127,Math.max(0,drums?X.percussionMidi(instrument,pitch):C.pitchMidi(pitch)+event.offset));
+          const velocity=Math.round(Math.min(127,Math.max(1,75*event.emphasis*P.strokeLevel(pitch))));
+          pitches.set(midi,Math.max(pitches.get(midi)||0,velocity));
+        }
+        for(const [midi,velocity] of pitches){
           const previous=previousByPitch.get(midi);
           if(previous&&previous.tick>start)previous.tick=start;
           const off={tick:end,order:1,data:[128|channel,midi,0]};
