@@ -321,7 +321,7 @@
               const graces=pendingGrace.splice(0).slice(0,4).map(grace=>({...grace,id:C.uid()}));
               entries.push({at:start,end,pitch,chord:[],rest:!!rest,whole:attr(rest,'measure')==='yes',
                 den:denom[value(item,'type')],dots:children(item,'dot').length,modifications,notations,ties,
-                lyric:value(children(item,'lyric').find(l=>attr(l,'name')!=='sticking'),'text').slice(0,100),stem:value(item,'stem'),head:value(item,'notehead'),
+                lyric:value(children(item,'lyric').find(l=>attr(l,'name')!=='sticking'),'text').slice(0,100),stem:value(item,'stem'),head:value(item,'notehead'),ghost:attr(one(item,'notehead'),'parentheses')==='yes',
                 ...(graces.length?{graces}:{})});
               break;
             }
@@ -512,7 +512,7 @@
         if(note.lyric)built[0].lyric=note.lyric;
         if(note.graces?.length)built[0].graces=note.graces.slice(0,4).map(grace=>C.normalPitch(grace));
         if(note.head==='x'&&part.clef==='percussion'&&!root.KanadePercussion?.preset(C.soundName(part)))part.notehead='cross';
-        const articulations=[];
+        const articulations=note.ghost&&part.clef==='percussion'?['drum-ghost']:[];
         for(const item of children(note.notations)){
           if(item.localName==='slur'){
             if(voice!==0){warn('第2声部のスラーを省略しました');continue;}
@@ -526,7 +526,7 @@
           for(const element of elements){
             const match=Object.entries(C.Symbols.notes).find(([,symbol])=>symbol.kind==='fermata'?element.localName==='fermata'&&symbol.xml===(element.textContent.trim()||'normal'):
               symbol.xml===element.localName||symbol.xml===element.localName+':'+element.textContent.trim());
-            if(match)articulations.push(match[0]);else warn('一部の未対応の奏法記号を省略しました');
+            if(match){if(!articulations.includes(match[0]))articulations.push(match[0]);}else warn('一部の未対応の奏法記号を省略しました');
           }
         }
         if(articulations.length)built[0].articulations=[...new Set(articulations)];
