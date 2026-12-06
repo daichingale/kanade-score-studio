@@ -1960,11 +1960,12 @@
     }
     const scroll=drumGridPanel.querySelector('[data-drum-scroll]');
     if(firstActive&&scroll&&position){const cell=firstActive.getBoundingClientRect(),frame=scroll.getBoundingClientRect(),label=scroll.querySelector('.drum-grid-label')?.offsetWidth||0;if(cell.right>frame.right||cell.left<frame.left+label)scroll.scrollLeft+=cell.left-frame.left-label;}
-    const part=canonicalPart(),mi=position?.measure;
-    const span=Number.isInteger(mi)&&part.measures[mi]?C.eventSpans(part,mi,false).find(s=>s.start<=tick&&tick<s.end):null;
+    const part=canonicalPart(),rows=drumGridRows(part);
+    const hits=position?window.KanadePlayback.attackPulses(position.attackPlan,position.attackElapsed,part.id):[];
     for(const pad of drumGridPanel.querySelectorAll('[data-drum-pad]')){
-      const row=drumGridRows(part)[Number(pad.dataset.drumPad)],on=span?.event.type==='note'&&span.event.pitches.some(p=>drumPitchMatches(p,row));
-      pad.style.opacity=on?'1':'.36';pad.style.transform=on?'scale(1.07)':'scale(1)';
+      const row=rows[Number(pad.dataset.drumPad)],on=!!row&&hits.some(p=>drumPitchMatches(p,row));
+      pad.style.opacity='1';pad.style.background=on?row[3]:'#303440';pad.style.transform=on?'scale(1.07)':'scale(1)';
+      pad.style.boxShadow=on?'0 0 12px '+row[3]:'none';pad.setAttribute('data-active',String(on));
     }
   }
   async function exportDrumVideo(mi,count=1){
@@ -2009,7 +2010,7 @@
         const position=P.position(plan,Math.min(plan.duration,Math.max(0,seconds))),k=position.measure;
         const tick=position.tick,slots=drumGridSlots(C.barTicks(clip,k),gridValue),spans=C.eventSpans(clip,k,false);
         const active=slots.findIndex(slot=>slot.tick<=tick&&tick<slot.end);
-        const current=spans.find(s=>s.start<=tick&&tick<s.end);
+        const hits=P.attackPulses(plan,seconds,clip.id);
         g.fillStyle='#14161c';g.fillRect(0,0,720,1280);
         text('KANADE / DRUM STUDIO',28,48,23,'#e9c879');text(clip.title||'Drum practice',28,88,30);
         text((mi+k+1)+' 小節   /   '+C.tempoAt(clip,k)+' BPM',28,124,19,'#abb2c2');
@@ -2035,13 +2036,13 @@
         text('INSTRUMENT VIEW',28,854,18,'#e9c879');
         const locations=rows.length===8?[[150,932],[545,912],[575,1030],[290,930],[422,930],[526,1130],[280,1070],[365,1200]]:rows.map((_,i)=>[360+(i%3-1)*165,975+Math.floor(i/3)*155]);
         rows.forEach((row,i)=>{
-          const [x,y]=locations[i],on=current?.event.type==='note'&&current.event.pitches.some(p=>drumPitchMatches(p,row)),r=rows.length===8?49:55;
+          const [x,y]=locations[i],on=hits.some(p=>drumPitchMatches(p,row)),r=rows.length===8?49:55;
           g.beginPath();g.arc(x,y,on?r+6:r,0,Math.PI*2);g.fillStyle=on?row[3]:'#303440';g.fill();g.strokeStyle=row[3];g.lineWidth=on?5:2;g.stroke();
           text(row[2],x,y+5,13,on?'#fff':'#cbd1dc','center');
         });
-        round(24,1256,672,5,2,'#303440');round(24,1256,672*Math.min(1,seconds/plan.duration),5,2,'#e9c879');
+        round(24,1256,672,5,2,'#303440');round(24,1256,672*Math.max(0,Math.min(1,seconds/plan.duration)),5,2,'#e9c879');
       };
-      frameAt(0);
+      frameAt(-.001);
       const destination=context.createMediaStreamDestination();
       source=context.createBufferSource();source.buffer=buffer;source.connect(destination);
       stream=canv.captureStream(30);
@@ -2059,7 +2060,7 @@
       const draw=()=>{
         if(signal.aborted)return;
         const elapsed=Math.max(0,context.currentTime-origin);
-        frameAt(Math.max(0,elapsed-.025));$('statusText').textContent='練習動画 '+Math.min(100,Math.round(100*elapsed/buffer.duration))+'%';
+        frameAt(elapsed-.025);$('statusText').textContent='練習動画 '+Math.min(100,Math.round(100*elapsed/buffer.duration))+'%';
         if(elapsed<buffer.duration+.1)frame=requestAnimationFrame(draw);else if(recorder.state==='recording')recorder.stop();
       };
       frame=requestAnimationFrame(draw);
@@ -2146,7 +2147,7 @@
     }
     scroll.append(table);
     const kit=make('div');kit.className='drum-kit-pads';
-    rows.forEach((row,i)=>{const pad=btn(row[2],()=>sound.audition([C.normalPitch(drumNewPitch(row,0,'none'))],C.soundName(part),0).catch(e=>showToast(e.message,true)));pad.dataset.drumPad=String(i);pad.style.cssText='border:2px solid '+row[3]+';background:'+row[3]+';color:#fff;border-radius:50%;width:66px;height:55px;font-size:10px;opacity:.36;transition:transform .07s';kit.append(pad);});
+    rows.forEach((row,i)=>{const pad=btn(row[2],()=>sound.audition([C.normalPitch(drumNewPitch(row,0,'none'))],C.soundName(part),0).catch(e=>showToast(e.message,true)));pad.dataset.drumPad=String(i);pad.style.cssText='border:2px solid '+row[3]+';background:#303440;color:#cbd1dc;border-radius:50%;width:66px;height:55px;font-size:10px;opacity:1;transition:none';kit.append(pad);});
     const spec=drumGridSpec();
     const hint=make('small',spec.actual?spec.actual+'連符（'+spec.actual+':'+spec.normal+'）・'+(spec.group/C.TPQ)+'四分音符分。空いているグループから入力できます。':'タップで入力。全音符〜64分音符・連符を切り替えられます。手順・奏法のみの変更も可能。');
     hint.style.cssText='display:block;margin-top:6px;color:#bfc2cb';
@@ -3485,8 +3486,9 @@
     arrangementUI?.progress(null);clearPlaybackMarks();drumProgress(null);
     if(playbackDisplay!==null){playbackDisplay=null;render();}
   }
-  function playbackProgress({measure,tick},{follow}){
-    drumProgress({measure,tick});
+  function playbackProgress(position,{follow}){
+    const {measure,tick}=position;
+    drumProgress(position);
     if(!$('arrangement').hidden){arrangementUI?.progress({measure,tick});return;}
     const overview=!$('scoreOverview').hidden,host=overview?$('overviewScore'):$('scoreHost');
     if(!overview&&mobile.matches&&follow&&playbackDisplay!==measure&&score.measures[measure]){
