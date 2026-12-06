@@ -308,7 +308,7 @@
               const pitch=rest?null:{step:pad?.[0]||value(location,unpitched?'display-step':'step')||(unpitched?'C':''),
                 octave:pad?(pad[3]??4):number(location,unpitched?'display-octave':'octave',4),alter:number(location,'alter')};
               const sticking=value(children(item,'lyric').find(l=>attr(l,'name')==='sticking'),'text');
-              if(pitch&&['R','L','K','RF','LF'].includes(sticking))pitch.sticking=sticking;
+              if(pitch&&['R','L','r','l','K','RF','LF','k','rf','lf'].includes(sticking))pitch.sticking=sticking;
               if(chord){
                 if(!last?.pitch||!pitch||Math.abs(end-last.end)>1){warn('不整合な和音要素を省略しました');break;}
                 last.chord.push(pitch);
