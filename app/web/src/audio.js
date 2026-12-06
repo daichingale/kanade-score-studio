@@ -87,6 +87,10 @@
       osc.start(start);osc.stop(end+.005);
     }
     drum(preset,start,level,output,track) {
+      if(preset.kind==='kit'){
+        const [kind,index]=[['cymbal',0],['cymbal',2],['cymbal',2],['tenor',3],['tenor',2],['tenor',0],['snare',0],['bass',0]][preset.index]||['snare',0];
+        preset={...preset,kind,index};
+      }
       const ctx=this.context;
       // A scheduled closed hi-hat damps open hats; choke damps preceding cymbals.
       if(preset.kind==='cymbal'&&(preset.index===0||preset.index===3)){

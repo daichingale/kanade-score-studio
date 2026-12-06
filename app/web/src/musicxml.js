@@ -75,7 +75,7 @@
     'ウッドブロック':76,'クラベス':75,'カバサ':69,'マラカス':70,'ギロ':73,
     'ヴィブラスラップ':58,'コンガ':64,'ボンゴ':60,'ティンバレス':65,'アゴゴベル':67,
   };
-  const gm={snare:[38,40,37],tenor:[41,43,45,47,50],bass:[35,36,41,43,45],cymbal:[42,46,49,49]};
+  const gm={kit:[42,49,51,50,47,41,38,36],snare:[38,40,37],tenor:[41,43,45,47,50],bass:[35,36,41,43,45],cymbal:[42,46,49,49]};
   function midiProgram(sound){return (S.presets[sound]||S.presets[S.fallback(sound)])?.program||1;}
   function percussionMidi(sound,pitch){
     const kit=P.preset(sound);
@@ -114,12 +114,18 @@
         }
         const stem=e.stemDirection||(multiVoice?(voice===1||voice===3?'up':'down'):null);
         if(p&&e.den!==1&&stem)out.push(`        <stem>${stem}</stem>`);
-        if(p&&score.notehead==='cross')out.push('        <notehead>x</notehead>');
+        if(p){
+          const cross=score.notehead==='cross'||neutral&&P.cross(sound,p);
+          const color=neutral&&score.drumColors!==false?P.color(sound,p):null;
+          const ghost=neutral&&e.articulations?.includes('drum-ghost');
+          if(cross||color||ghost)out.push(`        <notehead${color?' color="'+color+'"':''}${ghost?' parentheses="yes"':''}>${cross?'x':'normal'}</notehead>`);
+        }
         if(j===0)for(const beam of beams.get(e.id)||[])out.push(`        <beam number="${beam.number}">${beam.value}</beam>`);
         const bracket=j===0&&e.tuplet&&(e.tuplet.index===0||C.tupletEnd(e)===e.tuplet.actual)?e:null;
         const slur=staff===1&&voice===1&&j===0&&p?slurs.get(i+':'+tick)||[]:[];
         if(bracket||slur.length||p&&(ties.length||j===0&&e.articulations?.length))
           out.push('        '+notationXML(j===0?e.articulations||[]:[],ties,bracket,slur));
+        if(p?.sticking)out.push(`        <lyric number="2" name="sticking"><syllabic>single</syllabic><text>${esc(p.sticking)}</text></lyric>`);
         if(e.lyric && j===0) out.push(`        <lyric number="1"><syllabic>single</syllabic><text>${esc(e.lyric)}</text></lyric>`);
         out.push('      </note>');
       }

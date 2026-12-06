@@ -57,16 +57,23 @@
     }).join('');
   }
   function verse(event){
-    if(!event.lyric)return '';
-    return `<verse n="1"><syl>${esc(event.lyric)}</syl></verse>`;
+    const sticking=event.pitches?.map(p=>p.sticking||'').filter(Boolean).join(' ');
+    const lyric=[event.lyric,sticking].filter(Boolean).join(' ');
+    return lyric?`<verse n="1"><syl>${esc(lyric)}</syl></verse>`:'';
   }
-  function pitchNote(pitch,fifths){
-    return `<note pname="${String(pitch.step).toLowerCase()}" oct="${pitch.octave}"${accid(pitch.step,pitch.alter,fifths)}/>`;
+  function drumHead(pitch,part){
+    if(!part||part.clef!=='percussion')return '';
+    const row=globalThis.KanadePercussion?.rows(C.soundName(part)).find(r=>r[0]===pitch.step&&r[1]===pitch.octave);
+    const color=part.drumColors!==false&&row?.[3];
+    return color?` color="${esc(color)}"`:'';
+  }
+  function pitchNote(pitch,fifths,part){
+    return `<note pname="${String(pitch.step).toLowerCase()}" oct="${pitch.octave}"${accid(pitch.step,pitch.alter,fifths)}${drumHead(pitch,part)}/>`;
   }
   function graceXml(event,fifths){
     return (event.graces||[]).map(pitch=>`<note grace="unacc" dur="8" stem.dir="up" pname="${String(pitch.step).toLowerCase()}" oct="${pitch.octave}"${accid(pitch.step,pitch.alter,fifths)}/>`).join('');
   }
-  function eventXml(event,fifths,mi,index,tick,entries,staff){
+  function eventXml(event,fifths,mi,index,tick,entries,staff,part){
     if(event.space)return `<space ${durationAttrs(event)}/>`;
     const id=xmlId(event.id);
     entries.push({xmlId:id,id:String(event.id),type:event.type,index,measure:mi,tick,staff});
@@ -74,11 +81,11 @@
     const lyric=verse(event),marks=articXml(event);
     const grace=graceXml(event,fifths);
     if((event.pitches||[]).length>1){
-      const notes=[...event.pitches].sort((a,b)=>C.diatonicNumber(a)-C.diatonicNumber(b)).map(pitch=>pitchNote(pitch,fifths)).join('');
+      const notes=[...event.pitches].sort((a,b)=>C.diatonicNumber(a)-C.diatonicNumber(b)).map(pitch=>pitchNote(pitch,fifths,part)).join('');
       return `${grace}<chord xml:id="${esc(id)}" ${durationAttrs(event)}>${notes}${marks}${lyric}</chord>`;
     }
     const pitch=event.pitches[0];
-    return `${grace}<note xml:id="${esc(id)}" ${durationAttrs(event)} pname="${String(pitch.step).toLowerCase()}" oct="${pitch.octave}"${accid(pitch.step,pitch.alter,fifths)}>${marks}${lyric}</note>`;
+    return `${grace}<note xml:id="${esc(id)}" ${durationAttrs(event)} pname="${String(pitch.step).toLowerCase()}" oct="${pitch.octave}"${accid(pitch.step,pitch.alter,fifths)}${drumHead(pitch,part)}>${marks}${lyric}</note>`;
   }
   function groups(events){
     const out=[];
@@ -98,11 +105,11 @@
     }
     return out;
   }
-  function layerOf(events,fifths,mi,entries,staff,layer=1){
+  function layerOf(events,fifths,mi,entries,staff,layer=1,part=null){
     let tick=0,cursor=0;
     const body=groups(events||[]).map(group=>{
       const notes=group.events.map(event=>{
-        const xml=eventXml(event,fifths,mi,cursor,tick,entries,staff);
+        const xml=eventXml(event,fifths,mi,cursor,tick,entries,staff,part);
         tick+=C.eventTicks(event);cursor++;
         return xml;
       }).join('');
@@ -122,8 +129,8 @@
     const clefName=C.clefAt(part,mi,staffIndex);
     const previous=mi?C.clefAt(part,mi-1,staffIndex):clefName;
     const change=mi&&clefName!==previous?clefChangeXml(clefName):'';
-    const second=voice?.length?layerOf(voice,fifths,mi,entries,staffNumber,2):'';
-    return `<staff n="${staffNumber}">${change}${layerOf(events,fifths,mi,entries,staffNumber,1)}${second}</staff>`;
+    const second=voice?.length?layerOf(voice,fifths,mi,entries,staffNumber,2,part):'';
+    return `<staff n="${staffNumber}">${change}${layerOf(events,fifths,mi,entries,staffNumber,1,part)}${second}</staff>`;
   }
   function staffDef(part,number,staffIndex=1,label){
     const clefName=C.clefAt(part,0,staffIndex);

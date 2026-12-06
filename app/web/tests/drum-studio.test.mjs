@@ -1,0 +1,53 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+const require=createRequire(import.meta.url);
+require('../src/symbols.js');
+const C=require('../src/core.js');
+const P=require('../src/percussion.js');
+require('../src/notation.js');
+const R=require('../src/renderer.js');
+const Play=require('../src/playback.js');
+const app=readFileSync(new URL('../src/app.js',import.meta.url),'utf8');
+const block=app.slice(app.indexOf('  let drumGridDen=16'),app.indexOf('  function drumPattern('));
+const setup=new Function('C','window',`
+let score={...C.applyInstrumentStaves(C.createScore(),'drumSet'),clef:'percussion',instrument:'ドラムセット',sound:'ドラムセット'},voiceScope=null,staffScope=null;
+function commit(next){score=next;}
+${block}
+return {get score(){return score},rows:drumKitRows,toggle:toggleDrumGridHit,slots:drumGridSlots,setDen:v=>drumGridDen=v,setTool:v=>drumTool=v,setHand:v=>drumHand=v,setTech:v=>drumTechnique=v};
+`);
+test('drum grid preserves simultaneous hits, sticking and note/rest duration',()=>{
+ const d=setup(C,{KanadePercussion:P});
+ d.toggle(0,0,d.rows[0]);d.toggle(0,0,d.rows[7]);
+ assert.equal(d.score.measures[0].events[0].pitches.length,2);
+ assert.ok(d.score.measures[0].events[0].pitches.some(p=>p.sticking==='K'));
+ d.setTool('stick');d.setHand('L');d.toggle(0,0,d.rows[0]);
+ assert.ok(d.score.measures[0].events[0].pitches.some(p=>p.sticking==='L'));
+ d.setTool('hit');d.toggle(0,0,d.rows[0]);d.toggle(0,0,d.rows[7]);
+ assert.equal(d.score.measures[0].events[0].type,'rest');
+ assert.deepEqual(C.validateScore(d.score),[]);
+});
+test('drum grid creates and edits 3, 5 and 6 tuplets without disturbing other groups',()=>{
+ const d=setup(C,{KanadePercussion:P});
+ for(const [i,actual] of [3,5,6].entries()){
+  d.setDen(actual);
+  const slot=d.slots(3840).find(s=>s.base===i*960&&s.slot===1);
+  d.toggle(0,slot.tick,d.rows[6]);
+  const event=()=>C.eventSpans(d.score,0,false).find(s=>s.start===slot.tick).event;
+  assert.equal(event().tuplet.actual,actual);d.toggle(0,slot.tick,d.rows[6]);
+  assert.equal(event().type,'rest');d.toggle(0,slot.tick,d.rows[6]);
+ }
+ assert.deepEqual(C.validateScore(d.score),[]);
+ assert.match(R.render(d.score,null,R.MOBILE,0,'test'),/<svg/);
+});
+test('ghost notes are quieter and diddles make two attacks',()=>{
+ const d=setup(C,{KanadePercussion:P});d.toggle(0,0,d.rows[6]);d.setTool('tech');d.setTech('ghost');d.toggle(0,0,d.rows[6]);
+ assert.ok(Play.compile([d.score]).events[0].emphasis<.5);
+ d.setTech('diddle');d.toggle(0,0,d.rows[6]);assert.equal(Play.compile([d.score]).events.length,2);
+});
+test('drum kit has unique pitch-to-pad mappings',()=>{
+ const rows=P.rows('ドラムセット');
+ assert.equal(rows.length,8);
+ assert.deepEqual(rows.map(([step,octave])=>P.voice('ドラムセット',{step,octave}).index),[0,1,2,3,4,5,6,7]);
+});
