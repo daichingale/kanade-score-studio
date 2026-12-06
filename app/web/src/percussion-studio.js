@@ -422,7 +422,29 @@ async function recordBattery(){
   const blob=await done;if(signal.aborted)throw Error('録画を中止しました');if(!blob.size)throw Error('動画データが空です');download(blob,'StrokeLab-Drumline.'+(blob.type.includes('mp4')?'mp4':'webm'),blob.type);$('batteryStatus').textContent='動画を出力しました';
  }finally{cancelAnimationFrame(raf);stop();stream?.getTracks().forEach(t=>t.stop());document.removeEventListener('visibilitychange',visibility);await ctx.close().catch(()=>{});canvas.width=original[0];canvas.height=original[1];batteryRecording=false;batteryAbort=null;$('batteryRecord').textContent='3D 縦型動画出力';batteryDirty=true;refreshBattery();}
 }
+function batteryDemo(){
+ if(batteryRecording)return;
+ if(Object.values(batteryParts).filter(p=>marching(p.instrument)).some(p=>p.measures.some(b=>b.events.some(e=>e.type==='note')))&&!confirm('バッテリー4パートを2小節のサンプル譜に置き換えますか？'))return;
+ stopAudio();const base=fresh(Battery.sections[0].name);base.title='Battery split exercise';base.tempo=112;
+ const reference=C.addMeasure(base),next={...batteryParts};
+ for(const sec of Battery.sections){
+  const p=emptyPart(sec.name,reference),rows=drumGridRows(p);
+  for(let m=0;m<2;m++){
+   if(sec.key==='snare')p.measures[m].events=buildDrumPattern(p,m,P.pattern('paradiddle'),m*16).events;
+   else if(sec.key==='tenor')p.measures[m].events=buildDrumPattern(p,m,P.pattern('around'),m*16).events;
+   else if(sec.key==='bass'){
+    p.measures[m].events=Array.from({length:8},(_,i)=>{
+     const indices=m===0?[i%5]:i%2?[0,1,2,3,4]:[4-i%5];
+     const pitches=indices.map((j,k)=>drumNewPitch(rows[j],k,i%2?'L':'R')),n=C.makeNote(pitches[0],8);n.pitches=C.normalizeChord(pitches);return n;
+    });
+   }else p.measures[m].events=Array.from({length:4},(_,i)=>i%2===0?C.makeNote(drumNewPitch(rows[2],i,'R'),4):C.makeRest(4));
+  }
+  const errors=C.validateScore(p);if(errors.length)throw Error(errors[0]);next[p.instrument]=p;
+ }
+ batteryParts=next;score=next[Battery.sections[2].name];mi=0;undo=[];redo=[];$('batteryFocus').value='bass';save();patterns();renderDrumGrid();showToast('バッテリーのサンプル譜を生成しました');
+}
 function wireBattery(){
+ $('batteryDemo').onclick=()=>attempt(batteryDemo);
  $('batteryOpen').onclick=()=>attempt(openBattery);$('batteryClose').onclick=closeBattery;
  $('batteryFocus').onchange=()=>{if(batteryRecording)return;refreshBattery();};
  for(const [key,id] of [['snare','countSnare'],['tenor','countTenor'],['cymbal','countCymbal']])$(id).onchange=()=>attempt(()=>{if(batteryRecording)return;stopAudio();batteryCounts[key]=Math.max(0,Math.min(12,Math.round(Number($(id).value)||0)));$(id).value=batteryCounts[key];save();refreshBattery();});
