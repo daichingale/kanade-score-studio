@@ -1847,7 +1847,7 @@
   }
 
   // Drum Studio edits the actual score, not a parallel sequencer project.
-  let drumGridDen=16,drumGridPanel=null,drumHand='auto',drumTechnique='normal',drumTool='hit',drumPlaying=null,drumExporting=false,drumAbort=null,drumVideoCount='1';
+  let drumGridDen=16,drumGridPanel=null,drumHand='auto',drumTechnique='normal',drumTool='hit',drumPlaying=null,drumExporting=false,drumAbort=null,drumVideoCount='1',drumMobileFocus=true,drumPracticeOpen=false,drumPadsOpen=false,drumGridZoom='large';
   const drumKitRows=window.KanadePercussion.rows('ドラムセット');
   const drumGridRows=part=>window.KanadePercussion.rows(part.instrumentKey==='drumSet'?'ドラムセット':C.soundName(part));
   const drumPitchMatches=(p,row)=>p.step===row[0]&&p.octave===row[1]&&p.alter===0;
@@ -1934,10 +1934,13 @@
     if(position&&Number(drumGridPanel.dataset.measure)!==position.measure&&score.measures[position.measure])renderDrumGrid();
     const tick=position?.tick,slots=drumGridSlots(C.barTicks(canonicalPart(),Number(drumGridPanel.dataset.measure)||0));
     const active=position?slots.find(s=>s.tick<=tick&&tick<s.end):null;
+    let firstActive=null;
     for(const b of drumGridPanel.querySelectorAll('[data-drum-tick]')){
       const on=!!active&&Number(b.dataset.drumTick)===active.tick;
-      b.style.outline=on?'2px solid #f9d66b':'none';b.style.outlineOffset='-1px';
+      b.classList.toggle('drum-current',on);if(on&&!firstActive)firstActive=b;
     }
+    const scroll=drumGridPanel.querySelector('[data-drum-scroll]');
+    if(firstActive&&scroll&&position){const cell=firstActive.getBoundingClientRect(),frame=scroll.getBoundingClientRect(),label=scroll.querySelector('.drum-grid-label')?.offsetWidth||0;if(cell.right>frame.right||cell.left<frame.left+label)scroll.scrollLeft+=cell.left-frame.left-label;}
     const part=canonicalPart(),mi=position?.measure;
     const span=Number.isInteger(mi)&&part.measures[mi]?C.eventSpans(part,mi,false).find(s=>s.start<=tick&&tick<s.end):null;
     for(const pad of drumGridPanel.querySelectorAll('[data-drum-pad]')){
@@ -2052,17 +2055,23 @@
     }
   }
 
+  function syncDrumMobileLayout(){
+    const on=mobile.matches&&drumMobileFocus&&drumGridPanel?.open&&!drumGridPanel.hidden;
+    $('scoreScroll').closest('.main')?.classList.toggle('drum-mobile-focus',!!on);
+  }
   function renderDrumGrid(){
     const part=canonicalPart();
     if(!drumGridPanel){
       const panel=document.createElement('details');panel.id='drumStudioGrid';panel.open=true;
-      panel.style.cssText='background:#17191e;color:#f5f5f7;border-radius:10px;padding:9px 12px;flex:0 0 auto;max-height:44vh;overflow:auto;margin:4px 8px;font:13px system-ui';
+      panel.className='drum-studio';
       panel.addEventListener('keydown',e=>{if(['INPUT','SELECT','BUTTON'].includes(e.target.tagName))e.stopPropagation();});
+      panel.addEventListener('toggle',()=>syncDrumMobileLayout());
       const summary=document.createElement('summary');summary.textContent='DRUM STUDIO · 打楽器グリッド';summary.style.cssText='cursor:pointer;font-weight:700;letter-spacing:.06em';panel.append(summary);
       const body=document.createElement('div');body.id='drumStudioBody';panel.append(body);
       $('scoreScroll').after(panel);drumGridPanel=panel;
     }
     drumGridPanel.hidden=part.clef!=='percussion';
+    syncDrumMobileLayout();
     if(drumGridPanel.hidden)return;
     const body=$('drumStudioBody'),mi=Math.min(drumPlaying?.measure??caret.mi,part.measures.length-1);
     if(mi<0)return;
@@ -2070,18 +2079,22 @@
     const rows=drumGridRows(part),cap=C.barTicks(part,mi),slots=drumGridSlots(cap),count=slots.length,beat=C.WHOLE/C.timeAt(part,mi).den;
     const spans=C.eventSpans(part,mi,false),events=new Map(spans.map(s=>[s.start,s.event]));
     const make=(tag,label)=>{const n=document.createElement(tag);if(label!==undefined)n.textContent=label;return n;};
-    const controls=make('div');controls.style.cssText='display:flex;gap:7px;align-items:center;flex-wrap:wrap;margin:8px 0';
-    const btn=(label,fn)=>{const n=make('button',label);n.type='button';n.style.cssText='background:#30343c;color:white;border:1px solid #4b505b;border-radius:5px;padding:4px 9px;min-height:32px';n.onclick=fn;return n;};
-    const select=(label,options,value,fn)=>{const n=make('select');n.setAttribute('aria-label',label);n.style.cssText='background:#30343c;color:white;padding:4px;border-radius:5px;min-height:32px';for(const [v,t] of options){const o=make('option',t);o.value=v;n.append(o);}n.value=value;n.onchange=()=>fn(n.value);return n;};
+    const controls=make('div');controls.className='drum-controls';
+    const btn=(label,fn)=>{const n=make('button',label);n.type='button';n.className='drum-button';n.onclick=fn;return n;};
+    const select=(label,options,value,fn)=>{const n=make('select');n.setAttribute('aria-label',label);n.className='drum-select';for(const [v,t] of options){const o=make('option',t);o.value=v;n.append(o);}n.value=value;n.onchange=()=>fn(n.value);return n;};
     const prev=btn('‹',()=>attempt(()=>{stopAudio();focusEntry(mi-1,0);})),next=btn('›',()=>attempt(()=>{stopAudio();focusEntry(mi+1,0);}));
     prev.disabled=mi===0;next.disabled=mi===part.measures.length-1;
-    controls.append(prev,make('strong',(mi+1)+' / '+part.measures.length+' 小節'),next,
+    prev.setAttribute('aria-label','前の小節');next.setAttribute('aria-label','次の小節');
+    const navigation=make('div');navigation.className='drum-navigation';
+    navigation.append(prev,make('strong',(mi+1)+' / '+part.measures.length+' 小節'),next);
+    if(mobile.matches)navigation.append(btn(drumMobileFocus?'通常編集':'ドラム編集',()=>{drumMobileFocus=!drumMobileFocus;renderDrumGrid();}));
+    controls.append(
       select('グリッド音価',[[8,'8分'],[16,'16分'],[32,'32分'],[3,'3連'],[5,'5連'],[6,'6連']],String(drumGridDen),v=>{drumGridDen=Number(v);renderDrumGrid();}),
       select('編集ツール',[['hit','入力・消去'],['stick','手順のみ'],['tech','奏法のみ']],drumTool,v=>drumTool=v),
       select('スティッキング',[['auto','手順 自動'],['none','手順なし'],['R','R'],['L','L'],['K','K'],['RF','RF'],['LF','LF']],drumHand,v=>drumHand=v),
       select('奏法',[['normal','通常'],['accent','アクセント'],['ghost','ゴースト'],['flam','フラム'],['diddle','ディドル']],drumTechnique,v=>drumTechnique=v),
       btn(part.drumColors===false?'カラー譜 ON':'白黒譜',()=>attempt(()=>commit(C.withSettings(score,{drumColors:part.drumColors===false}),'打楽器の配色'))));
-    const practice=make('div');practice.style.cssText=controls.style.cssText;
+    const practice=make('div');practice.className='drum-controls drum-practice-controls';
     const rate=select('練習速度',[['.5','50%'],['.65','65%'],['.75','75%'],['.9','90%'],[1,'100%'],[1.15,'115%'],[1.25,'125%']],$('mixRate').value,v=>{$('mixRate').value=v;$('mixRate').dispatchEvent(new Event('change'));});
     practice.append(btn('▶ 小節ループ',()=>{if(transport.isLoop())transport.stop();else transport.loopMeasures(mi,mi,null,'part');}),btn('■ 停止',()=>stopAudio()),rate,
       btn($('mixMetronome').checked?'クリック ON':'クリック OFF',()=>{$('mixMetronome').checked=!$('mixMetronome').checked;renderDrumGrid();}),
@@ -2089,32 +2102,40 @@
       select('練習パターン',[['','基礎パターン'],['RL','シングル'],['RRLL','ダブル'],['RLRRLRLL','パラディドル']], '',v=>{if(v)attempt(()=>drumPattern(mi,v));}),
       select('動画範囲',[['1','動画：1小節'],['2','動画：2小節'],['4','動画：4小節'],['all','動画：残り全部']],drumVideoCount,v=>drumVideoCount=v),
       btn(drumExporting?'動画出力を中止':'練習動画出力',()=>{if(drumExporting){drumAbort?.abort();return;}exportDrumVideo(mi,drumVideoCount==='all'?part.measures.length-mi:Number(drumVideoCount)).catch(e=>showToast(e.message,true));}));
-    const scroll=make('div');scroll.style.cssText='overflow-x:auto;overscroll-behavior-x:contain';
-    const table=make('div');table.style.cssText='display:grid;gap:3px;grid-template-columns:minmax(82px,auto) repeat('+count+',minmax(34px,1fr));min-width:max-content';
-    table.append(make('span','楽器 / 打面'));
+    const quick=make('div');quick.className='drum-quick';
+    const undoDrum=btn('↶ 戻す',()=>attempt(undoAction)),redoDrum=btn('↷ やり直す',()=>attempt(redoAction));
+    undoDrum.disabled=$('undoBtn').disabled;redoDrum.disabled=$('redoBtn').disabled;
+    const playDrum=btn(transport?.isLoop()?'■ 停止':'▶ ループ',()=>{if(transport.isLoop())transport.stop();else transport.loopMeasures(mi,mi,null,'part');renderDrumGrid();});
+    quick.append(playDrum,undoDrum,redoDrum,btn('＋小節',()=>attempt(()=>{const added=C.addMeasure(score);commit(added,'小節追加',null,added.measures.length-1);})),btn(drumGridZoom==='large'?'全体表示':'拡大表示',()=>{drumGridZoom=drumGridZoom==='large'?'fit':'large';renderDrumGrid();}));
+    const scroll=make('div');scroll.className='drum-grid-scroll';scroll.tabIndex=0;scroll.setAttribute('aria-label','リズムグリッド（左右にスクロールできます）');
+    const table=make('div');table.className='drum-grid-table';table.dataset.zoom=drumGridZoom;table.style.setProperty('--drum-columns',String(count));
+    const corner=make('span','打面');corner.className='drum-grid-label drum-grid-corner';table.append(corner);
     for(const slot of slots){
       const t=slot.tick,mark=make('span',t%beat===0?String(1+t/beat):drumGridSpec().actual?String(slot.slot+1):'·');
-      mark.style.cssText='text-align:center;color:#c9cbd1;font-size:11px';table.append(mark);
+      mark.className='drum-grid-beat';if(t%beat===0)mark.dataset.beat='1';table.append(mark);
     }
     for(const row of rows){
-      const label=make('span',row[2]);label.style.cssText='align-self:center;white-space:nowrap;font-size:12px;color:'+row[3];table.append(label);
+      const label=make('span',row[2]);label.className='drum-grid-label';label.style.color=row[3];table.append(label);
       for(const slot of slots){
         const tick=slot.tick,event=events.get(tick),hit=event?.type==='note'&&event.pitches.find(p=>drumPitchMatches(p,row));
         const b=btn(hit?(hit.sticking||'●')+(event.articulations?.includes('accent')?' >':''):'',()=>attempt(()=>toggleDrumGridHit(mi,tick,row)));
         b.disabled=!!voiceScope||!!staffScope||!slot.full;
-        b.dataset.drumTick=String(tick);b.setAttribute('aria-label',row[2]+' '+(tick/C.TPQ+1)+'拍');b.setAttribute('aria-pressed',String(!!hit));
-        b.style.cssText='min-width:34px;min-height:32px;padding:0;border-radius:4px;color:white;border:1px solid '+(tick%beat===0?'#747984':'#3c4049')+';background:'+(hit?row[3]:'#282c34');
+        b.className='drum-cell';b.dataset.drumTick=String(tick);b.dataset.drumRow=String(rows.indexOf(row));b.setAttribute('aria-label',row[2]+' '+(tick/C.TPQ+1)+'拍'+(hit?.sticking?' '+hit.sticking:''));b.setAttribute('aria-pressed',String(!!hit));
+        if(tick%beat===0)b.dataset.beat='1';b.style.setProperty('--hit-color',row[3]);
         table.append(b);
       }
     }
     scroll.append(table);
-    const kit=make('div');kit.style.cssText='display:flex;gap:7px;flex-wrap:wrap;justify-content:center;margin:10px auto 0;max-width:450px';
+    const kit=make('div');kit.className='drum-kit-pads';
     rows.forEach((row,i)=>{const pad=btn(row[2],()=>sound.audition([C.normalPitch(drumNewPitch(row,0,'none'))],C.soundName(part),0).catch(e=>showToast(e.message,true)));pad.dataset.drumPad=String(i);pad.style.cssText='border:2px solid '+row[3]+';background:'+row[3]+';color:#fff;border-radius:50%;width:66px;height:55px;font-size:10px;opacity:.36;transition:transform .07s';kit.append(pad);});
     const hint=make('small','タップで入力。連符は空の拍から作成。手順・奏法のみの変更も可能。');
     hint.style.cssText='display:block;margin-top:6px;color:#bfc2cb';
     if(spans.some(s=>s.event.type==='note'&&(!slots.some(slot=>slot.tick===s.start)||s.event.pitches.some(p=>!rows.some(row=>drumPitchMatches(p,row))))))hint.textContent+=' グリッド外の音符は五線譜で編集してください。';
-    const previousScroll=body.querySelector('[data-drum-scroll]')?.scrollLeft||0;scroll.dataset.drumScroll='1';
-    body.replaceChildren(controls,practice,scroll,kit,hint);scroll.scrollLeft=previousScroll;
+    const previousScroll=body.querySelector('[data-drum-scroll]')?.scrollLeft||0,previousTop=drumGridPanel.scrollTop;scroll.dataset.drumScroll='1';
+    const section=(label,open,onToggle,content)=>{const d=make('details');d.className='drum-subpanel';d.open=open;const summary=make('summary',label);d.append(summary,content);d.addEventListener('toggle',()=>onToggle(d.open));return d;};
+    const active=document.activeElement,focusCell=active?.dataset?.drumTick,focusRow=active?.dataset?.drumRow;
+    body.replaceChildren(navigation,controls,quick,scroll,section('練習・動画出力',drumPracticeOpen,v=>drumPracticeOpen=v,practice),section('打面アニメーション・試聴',drumPadsOpen,v=>drumPadsOpen=v,kit),hint);scroll.scrollLeft=previousScroll;drumGridPanel.scrollTop=previousTop;
+    if(focusCell!==undefined&&focusRow!==undefined&&active?.matches(':focus-visible'))scroll.querySelector('[data-drum-tick="'+focusCell+'"][data-drum-row="'+focusRow+'"]')?.focus({preventScroll:true});
     if(drumPlaying)drumProgress(drumPlaying);
   }
 
