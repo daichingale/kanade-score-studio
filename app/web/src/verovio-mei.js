@@ -63,7 +63,7 @@
   }
   function drumHead(pitch,part){
     if(!part||part.clef!=='percussion')return '';
-    const row=root.KanadePercussion?.rows(C.soundName(part)).find(r=>r[0]===pitch.step&&r[1]===pitch.octave);
+    const row=globalThis.KanadePercussion?.rows(C.soundName(part)).find(r=>r[0]===pitch.step&&r[1]===pitch.octave);
     const color=part.drumColors!==false&&row?.[3];
     return color?` color="${esc(color)}"`:'';
   }
