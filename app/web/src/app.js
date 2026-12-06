@@ -1847,7 +1847,7 @@
   }
 
   // Drum Studio edits the actual score, not a parallel sequencer project.
-  let drumGridDen=16,drumGridPanel=null,drumHand='auto',drumTechnique='normal',drumTool='hit',drumPlaying=null,drumExporting=false,drumAbort=null;
+  let drumGridDen=16,drumGridPanel=null,drumHand='auto',drumTechnique='normal',drumTool='hit',drumPlaying=null,drumExporting=false,drumAbort=null,drumVideoCount='1';
   const drumKitRows=window.KanadePercussion.rows('ドラムセット');
   const drumGridRows=part=>window.KanadePercussion.rows(part.instrumentKey==='drumSet'?'ドラムセット':C.soundName(part));
   const drumPitchMatches=(p,row)=>p.step===row[0]&&p.octave===row[1]&&p.alter===0;
@@ -1872,8 +1872,9 @@
     return {step:row[0],octave:row[1],alter:0,...(hand==='none'?{}:{sticking:hand==='auto'?(foot?'K':slot%2?'L':'R'):hand})};
   }
   function drumWithTechnique(event,tech=drumTechnique){
-    if(tech==='normal')return event;
-    const result={...event};
+    const result={...event,articulations:(event.articulations||[]).filter(m=>!['accent','drum-ghost','tremolo-1'].includes(m))};
+    if(tech==='normal'){delete result.graces;return result;}
+    if(tech!=='flam')delete result.graces;
     if(tech==='flam'){result.graces=[C.normalPitch({...event.pitches[0],id:undefined,sticking:undefined})];}
     else if(tech==='ghost'){result.articulations=[...new Set([...(event.articulations||[]).filter(m=>m!=='accent'&&m!=='marcato'),'drum-ghost'])];}
     else if(tech==='diddle'){result.articulations=[...new Set([...(event.articulations||[]).filter(m=>m!=='tremolo-1'&&m!=='tremolo-2'&&m!=='tremolo-3'),'tremolo-1'])];}
@@ -1944,6 +1945,113 @@
       pad.style.opacity=on?'1':'.36';pad.style.transform=on?'scale(1.07)':'scale(1)';
     }
   }
+  async function exportDrumVideo(mi,count=1){
+    if(drumExporting)return;
+    const Audio=window.AudioContext||window.webkitAudioContext;
+    if(!Audio||!window.MediaRecorder||!HTMLCanvasElement.prototype.captureStream)throw Error('このブラウザは音付き動画出力に非対応です。PC版Chrome/Edgeなどでお試しください。');
+    const original=C.copy(canonicalPart()),rows=drumGridRows(original),clip={...original,
+      tempo:C.tempoAt(original,mi),time:C.timeAt(original,mi),measures:original.measures.slice(mi,mi+count)};
+    const P=window.KanadePlayback,plan=P.region(P.compile([clip]));
+    if(!plan.events.length)throw Error('書き出す音符がありません');
+    if(plan.duration>120)throw Error('動画は120秒以内の小節範囲を指定してください');
+    stopAudio();
+    const context=new Audio(),controller=new AbortController(),signal=controller.signal;
+    drumExporting=true;drumAbort=controller;renderDrumGrid();
+    let stream,recorder,source,frame=0,urls=[];
+    const abort=()=>{if(recorder?.state==='recording')recorder.stop();try{source?.stop();}catch(_){}};
+    signal.addEventListener('abort',abort,{once:true});
+    const visible=()=>{if(document.hidden)controller.abort();};
+    document.addEventListener('visibilitychange',visible);
+    const check=()=>{if(signal.aborted)throw Error('動画出力を中止しました');};
+    try{
+      await context.resume();
+      const engine=new window.KanadeAudio.Engine();
+      const buffer=await engine.renderAudio([clip],transport.exportMix(),message=>{$('statusText').textContent=message;});
+      check();
+      const canv=document.createElement('canvas');canv.width=720;canv.height=1280;
+      const g=canv.getContext('2d');if(!g)throw Error('動画用Canvasを作成できません');
+      const pictures=[];
+      for(let k=0;k<clip.measures.length;k++){
+        const svg=R.render(clip,null,R.MOBILE,k,'drum-video-'+k);
+        const url=URL.createObjectURL(new Blob([svg],{type:'image/svg+xml;charset=utf-8'}));urls.push(url);
+        const picture=new Image();
+        await new Promise((resolve,reject)=>{picture.onload=resolve;picture.onerror=()=>reject(Error('楽譜画像を作成できません'));picture.src=url;});
+        pictures.push(picture);check();
+      }
+      const gridValue=drumGridDen;
+      const text=(label,x,y,size=20,color='#f1f1f3',align='left',weight=600)=>{
+        g.font=weight+' '+size+'px system-ui, sans-serif';g.fillStyle=color;g.textAlign=align;g.fillText(String(label),x,y);
+      };
+      const round=(x,y,w,h,r,fill)=>{g.fillStyle=fill;g.beginPath();if(g.roundRect)g.roundRect(x,y,w,h,r);else g.rect(x,y,w,h);g.fill();};
+      const frameAt=seconds=>{
+        const position=P.position(plan,Math.min(plan.duration,Math.max(0,seconds))),k=position.measure;
+        const tick=position.tick,slots=drumGridSlots(C.barTicks(clip,k),gridValue),spans=C.eventSpans(clip,k,false);
+        const active=slots.findIndex(slot=>slot.tick<=tick&&tick<slot.end);
+        const current=spans.find(s=>s.start<=tick&&tick<s.end);
+        g.fillStyle='#14161c';g.fillRect(0,0,720,1280);
+        text('KANADE / DRUM STUDIO',28,48,23,'#e9c879');text(clip.title||'Drum practice',28,88,30);
+        text((mi+k+1)+' 小節   /   '+C.tempoAt(clip,k)+' BPM',28,124,19,'#abb2c2');
+        round(24,146,672,270,12,'#fff');
+        const img=pictures[k]||pictures[0],scale=Math.min(650/img.width,245/img.height);
+        g.drawImage(img,35,155+(245-img.height*scale)/2,img.width*scale,img.height*scale);
+        const cursor=slots.length?Math.max(0,active)/slots.length:0;
+        g.fillStyle='#e0584b';g.fillRect(150+cursor*510,154,3,245);
+        text('RHYTHM GRID',28,451,18,'#e9c879');
+        const map=new Map(spans.map(s=>[s.start,s.event])),labelWidth=114,w=(672-labelWidth)/Math.max(1,slots.length),h=Math.min(39,355/Math.max(1,rows.length));
+        for(let col=0;col<slots.length;col++){
+          if(col===active)round(24+labelWidth+col*w,458,w,h*rows.length+30,4,'#6c5a32');
+          const slot=slots[col];if(slot.tick%C.TPQ===0)text(1+slot.tick/C.TPQ,24+labelWidth+(col+.5)*w,479,Math.min(13,w), '#e9c879','center');
+        }
+        rows.forEach((row,i)=>{
+          const y=486+i*h;text(row[2],28,y+h*.65,12,row[3]);
+          slots.forEach((slot,j)=>{
+            const event=map.get(slot.tick),hit=event?.type==='note'&&event.pitches.find(p=>drumPitchMatches(p,row));
+            round(24+labelWidth+j*w+1,y,w-2,h-3,3,hit?row[3]:'#2b303a');
+            if(hit&&w>13)text(hit.sticking||'•',24+labelWidth+(j+.5)*w,y+h*.67,Math.min(16,w-3),'#fff','center');
+          });
+        });
+        text('INSTRUMENT VIEW',28,854,18,'#e9c879');
+        const locations=rows.length===8?[[150,932],[545,912],[575,1030],[290,930],[422,930],[526,1130],[280,1070],[365,1200]]:rows.map((_,i)=>[360+(i%3-1)*165,975+Math.floor(i/3)*155]);
+        rows.forEach((row,i)=>{
+          const [x,y]=locations[i],on=current?.event.type==='note'&&current.event.pitches.some(p=>drumPitchMatches(p,row)),r=rows.length===8?49:55;
+          g.beginPath();g.arc(x,y,on?r+6:r,0,Math.PI*2);g.fillStyle=on?row[3]:'#303440';g.fill();g.strokeStyle=row[3];g.lineWidth=on?5:2;g.stroke();
+          text(row[2],x,y+5,13,on?'#fff':'#cbd1dc','center');
+        });
+        round(24,1256,672,5,2,'#303440');round(24,1256,672*Math.min(1,seconds/plan.duration),5,2,'#e9c879');
+      };
+      frameAt(0);
+      const destination=context.createMediaStreamDestination();
+      source=context.createBufferSource();source.buffer=buffer;source.connect(destination);
+      stream=canv.captureStream(30);
+      destination.stream.getAudioTracks().forEach(track=>stream.addTrack(track));
+      const types=['video/mp4;codecs=avc1.42001E,mp4a.40.2','video/webm;codecs=vp9,opus','video/webm;codecs=vp8,opus','video/mp4','video/webm'];
+      const mime=types.find(type=>MediaRecorder.isTypeSupported?.(type));
+      recorder=new MediaRecorder(stream,mime?{mimeType:mime,videoBitsPerSecond:3500000}:undefined);
+      const chunks=[];
+      const result=new Promise((resolve,reject)=>{
+        recorder.ondataavailable=e=>{if(e.data.size)chunks.push(e.data);};
+        recorder.onstop=()=>resolve(new Blob(chunks,{type:recorder.mimeType||mime||'video/webm'}));
+        recorder.onerror=e=>reject(e.error||Error('動画の記録に失敗しました'));
+      });
+      recorder.start(500);const origin=context.currentTime+.05;source.start(origin);
+      const draw=()=>{
+        if(signal.aborted)return;
+        const elapsed=Math.max(0,context.currentTime-origin);
+        frameAt(Math.max(0,elapsed-.025));$('statusText').textContent='練習動画 '+Math.min(100,Math.round(100*elapsed/buffer.duration))+'%';
+        if(elapsed<buffer.duration+.1)frame=requestAnimationFrame(draw);else if(recorder.state==='recording')recorder.stop();
+      };
+      frame=requestAnimationFrame(draw);
+      const blob=await result;check();
+      if(!blob.size)throw Error('動画データを作成できませんでした');
+      const ext=blob.type.includes('mp4')?'mp4':'webm';download(blob,'Kanade-Drum-'+(mi+1)+'.'+ext,blob.type);
+      showToast('練習動画を書き出しました');
+    }finally{
+      cancelAnimationFrame(frame);abort();stream?.getTracks().forEach(track=>track.stop());
+      urls.forEach(url=>URL.revokeObjectURL(url));document.removeEventListener('visibilitychange',visible);
+      await context.close().catch(()=>{});drumExporting=false;drumAbort=null;renderDrumGrid();
+    }
+  }
+
   function renderDrumGrid(){
     const part=canonicalPart();
     if(!drumGridPanel){
@@ -1974,12 +2082,13 @@
       select('奏法',[['normal','通常'],['accent','アクセント'],['ghost','ゴースト'],['flam','フラム'],['diddle','ディドル']],drumTechnique,v=>drumTechnique=v),
       btn(part.drumColors===false?'カラー譜 ON':'白黒譜',()=>attempt(()=>commit(C.withSettings(score,{drumColors:part.drumColors===false}),'打楽器の配色'))));
     const practice=make('div');practice.style.cssText=controls.style.cssText;
-    const rate=select('練習速度',[[.5,'50%'],[.65,'65%'],[.75,'75%'],[.9,'90%'],[1,'100%'],[1.15,'115%'],[1.25,'125%']],$('mixRate').value,v=>{$('mixRate').value=v;$('mixRate').dispatchEvent(new Event('change'));});
-    practice.append(btn('▶ 小節ループ',()=>{if(transport.isLoop())transport.stop();else transport.loopMeasures(mi,mi);}),btn('■ 停止',()=>stopAudio()),rate,
+    const rate=select('練習速度',[['.5','50%'],['.65','65%'],['.75','75%'],['.9','90%'],[1,'100%'],[1.15,'115%'],[1.25,'125%']],$('mixRate').value,v=>{$('mixRate').value=v;$('mixRate').dispatchEvent(new Event('change'));});
+    practice.append(btn('▶ 小節ループ',()=>{if(transport.isLoop())transport.stop();else transport.loopMeasures(mi,mi,null,'part');}),btn('■ 停止',()=>stopAudio()),rate,
       btn($('mixMetronome').checked?'クリック ON':'クリック OFF',()=>{$('mixMetronome').checked=!$('mixMetronome').checked;renderDrumGrid();}),
-      btn('加速練習',()=>{transport.stop();transport.loopMeasures(mi,mi,{start:Number(rate.value),end:Math.max(1.25,Number(rate.value)),step:.05});}),
+      btn('加速練習',()=>{transport.stop();transport.loopMeasures(mi,mi,{start:Number(rate.value),end:Math.max(1.25,Number(rate.value)),step:.05},'part');}),
       select('練習パターン',[['','基礎パターン'],['RL','シングル'],['RRLL','ダブル'],['RLRRLRLL','パラディドル']], '',v=>{if(v)attempt(()=>drumPattern(mi,v));}),
-      btn(drumExporting?'動画出力を中止':'練習動画出力',()=>{if(drumExporting){drumAbort?.abort();return;}exportDrumVideo(mi).catch(e=>showToast(e.message,true));}));
+      select('動画範囲',[['1','動画：1小節'],['2','動画：2小節'],['4','動画：4小節'],['all','動画：残り全部']],drumVideoCount,v=>drumVideoCount=v),
+      btn(drumExporting?'動画出力を中止':'練習動画出力',()=>{if(drumExporting){drumAbort?.abort();return;}exportDrumVideo(mi,drumVideoCount==='all'?part.measures.length-mi:Number(drumVideoCount)).catch(e=>showToast(e.message,true));}));
     const scroll=make('div');scroll.style.cssText='overflow-x:auto;overscroll-behavior-x:contain';
     const table=make('div');table.style.cssText='display:grid;gap:3px;grid-template-columns:minmax(82px,auto) repeat('+count+',minmax(34px,1fr));min-width:max-content';
     table.append(make('span','楽器 / 打面'));
