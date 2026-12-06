@@ -206,5 +206,6 @@
     }
     return active;
   }
-  return {compile,region,position,attackPulses};
+  function strokeLevel(pitch){return ['r','l','k','rf','lf'].includes(pitch?.sticking)?.45:1;}
+  return {compile,region,position,attackPulses,strokeLevel};
 });
