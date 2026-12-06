@@ -1,6 +1,7 @@
 (function(){'use strict';
 const C=window.KanadeCore,P=window.KanadePercussion,R=window.KanadeRenderer,Play=window.KanadePlayback,$=id=>document.getElementById(id);
-const KEY='stroke-lab.project.v1',MAX_HISTORY=80;
+const KEY='stroke-lab.project.v1',BATTERY_KEY='stroke-lab.battery.v1',MAX_HISTORY=80;
+const Battery=window.StrokeBattery;let battery=null,batteryDirty=true,batteryOpen=false,batteryRecording=false,batteryAbort=null,batteryParts={},batteryCounts={snare:7,tenor:3,cymbal:2};
 const mix={master:100,room:4,tracks:{},mastering:{limiter:true}};
 const transport={exportMix:()=>mix};
 let score,mi=0,undo=[],redo=[],voiceScope=null,staffScope=null,playing=false,position=null,copyBar=null,selectedRow=0,patternGroup='すべて';
@@ -9,14 +10,48 @@ function fresh(name='ドラムセット'){
  return {...base,title:'Untitled exercise',instrument:name,sound:name,instrumentKey:name==='ドラムセット'?'drumSet':'percussion',clef:'percussion',staffLines:5,tempo:100,drumColors:true};
 }
 function load(){try{const v=JSON.parse(localStorage.getItem(KEY));if(v&&v.clef==='percussion'&&!C.validateScore(v).length)return v;}catch(_){}return fresh();}
-function save(){try{localStorage.setItem(KEY,JSON.stringify(score));$('saveState').textContent='端末に保存済み';}catch(_){$('saveState').textContent='自動保存できません';}}
+function loadBattery(){try{const value=JSON.parse(localStorage.getItem(BATTERY_KEY)||'{}');for(const [name,p] of Object.entries(value.parts||{}))if(P.preset(name)&&p.clef==='percussion'&&!C.validateScore(p).length)batteryParts[name]=p;batteryCounts={...batteryCounts,...value.counts};}catch(_){}}
+function marching(name){return Battery.sections.some(s=>s.name===name);}
+function emptyPart(name,reference){const p=fresh(name);return {...p,title:reference.title,tempo:reference.tempo,time:{...reference.time},measures:reference.measures.map((bar,i)=>({id:C.uid(),events:[],time:{...C.timeAt(reference,i)},...(bar.tempo?{tempo:bar.tempo}:{})}))};}
+function aligned(part,reference){
+ const n=reference.measures.length;
+ if(part.measures.slice(n).some(b=>b.events.some(e=>e.type==='note')))throw Error('他パートに音符があるため小節数を減らせません');
+ const next={...part,title:reference.title,tempo:reference.tempo,time:{...reference.time},measures:Array.from({length:n},(_,i)=>{
+  const bar=reference.measures[i],old=part.measures[i]||{id:C.uid(),events:[]},b={...old,time:{...C.timeAt(reference,i)}};delete b.tempo;if(bar.tempo)b.tempo=bar.tempo;return b;
+ })};
+ if(reference.meterTail)next.meterTail=C.copy(reference.meterTail);else delete next.meterTail;
+ const errors=C.validateScore(next);if(errors.length)throw Error(part.instrument+'：'+errors[0]);return next;
+}
+function mergePart(next){
+ const parts={...batteryParts,[next.instrument]:next};
+ if(marching(next.instrument))for(const [name,p] of Object.entries(parts))if(name!==next.instrument&&marching(name))parts[name]=aligned(p,next);
+ return parts;
+}
+function save(){batteryParts[score.instrument]=score;batteryDirty=true;try{localStorage.setItem(KEY,JSON.stringify(score));localStorage.setItem(BATTERY_KEY,JSON.stringify({parts:batteryParts,counts:batteryCounts}));$('saveState').textContent='端末に保存済み';}catch(_){$('saveState').textContent='自動保存できません';}}
+function switchPart(name){
+ if(name===score.instrument)return;
+ stopAudio();batteryParts[score.instrument]=score;
+ const ref=marching(score.instrument)?score:Object.values(batteryParts).find(p=>marching(p.instrument))||score;
+ score=batteryParts[name]||(marching(name)?emptyPart(name,ref):fresh(name));
+ undo=[];redo=[];mi=Math.min(mi,score.measures.length-1);save();patterns();renderDrumGrid();showToast('編集パート：'+name);
+}
+function getBatteryParts(){
+ const reference=marching(score.instrument)?score:Object.values(batteryParts).find(p=>marching(p.instrument))||score;
+ return Battery.sections.map(sec=>aligned(batteryParts[sec.name]||emptyPart(sec.name,reference),reference));
+}
+function ensureBattery(){
+ if(!marching(score.instrument))switchPart(Battery.sections[0].name);
+ batteryParts[score.instrument]=score;
+ for(const sec of Battery.sections)if(!batteryParts[sec.name])batteryParts[sec.name]=emptyPart(sec.name,score);
+ batteryParts=mergePart(score);save();
+}
 function showToast(msg,error=false){$('statusText').textContent=msg;$('statusText').classList.toggle('error',error);}
 function attempt(fn){try{const r=fn();if(r?.catch)r.catch(e=>showToast(e.message,true));}catch(e){showToast(e.message,true);}}
 function download(data,name,type){const blob=data instanceof Blob?data:new Blob([data],{type});const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),30000);}
 function canonicalPart(){return score;}
 function stopAudio(){sound.stop();position=null;}
-function commit(next,label,id=null,measure=mi){const err=C.validateScore(next);if(err.length)throw Error(err[0]);stopAudio();undo.push(score);if(undo.length>MAX_HISTORY)undo.shift();redo=[];score=next;mi=Math.max(0,Math.min(measure,score.measures.length-1));save();renderDrumGrid();showToast(label);}
-function restore(stack,other){if(!stack.length)return;stopAudio();other.push(score);score=stack.pop();mi=Math.min(mi,score.measures.length-1);save();renderDrumGrid();}
+function commit(next,label,id=null,measure=mi){const err=C.validateScore(next);if(err.length)throw Error(err[0]);const parts=mergePart(next);stopAudio();undo.push(score);if(undo.length>MAX_HISTORY)undo.shift();redo=[];batteryParts=parts;score=next;mi=Math.max(0,Math.min(measure,score.measures.length-1));save();renderDrumGrid();showToast(label);}
+function restore(stack,other){if(!stack.length)return;const next=stack.at(-1),parts=mergePart(next);stopAudio();other.push(score);score=stack.pop();batteryParts=parts;mi=Math.min(mi,score.measures.length-1);save();renderDrumGrid();}
 function nav(n){stopAudio();mi=Math.max(0,Math.min(n,score.measures.length-1));renderDrumGrid();}
 const sound=new window.KanadeAudio.Engine(on=>{playing=on;if(!on){position=null;paintPlayback();} $('play').textContent=on?'■ 停止':'▶ 再生';});
 sound.setMix(mix);
@@ -279,6 +314,7 @@ function paintPlayback(){
  for(const b of $('grid').querySelectorAll('[data-tick]'))b.classList.toggle('current',!!active&&Number(b.dataset.tick)===active.tick);
  for(const b of $('pads').querySelectorAll('[data-pad]')){const row=drumGridRows(score)[Number(b.dataset.pad)];b.classList.toggle('hit',!!row&&hits.some(p=>drumPitchMatches(p,row)));}
  $('playhead').textContent=position?'再生 '+(position.measure+1)+'小節':'停止中';
+ if(batteryOpen&&battery&&!batteryRecording){battery.progress(position,mi);$('batteryPlay').textContent=playing?'■ 停止':'▶ 全体再生';}
 }
 function renderDrumGrid(){
  const scroll=$('gridScroll'),left=scroll.scrollLeft;
@@ -309,9 +345,10 @@ function renderDrumGrid(){
  scroll.scrollLeft=left;paintPlayback();
  const spec=drumGridSpec();$('gridHint').textContent=spec.actual?spec.actual+'連符 ('+spec.actual+':'+spec.normal+') · 空の拍から入力':'音価を変更しながら入力できます。既存の音符は保持します。';
  $('bars').replaceChildren(...score.measures.map((bar,i)=>{const b=make('button',String(i+1),i===mi?'chosen':'');b.onclick=()=>nav(i);return b;}));
+ if(batteryOpen&&battery&&!batteryRecording)refreshBattery();
 }
-function play(){if(playing){stopAudio();return;}const offsets=C.measureOffsets(score),range=$('loop').value,from=range==='all'?0:offsets[mi],to=range==='bar'?offsets[mi+1]:offsets.at(-1);
- attempt(()=>sound.play([score],{from,to,rate:Number($('rate').value),loop:range==='bar'||range==='all',allowEmpty:true,metronome:{enabled:$('metro').checked,tempo:score.tempo},onProgress:p=>{position=p;if(p.measure!==mi){mi=p.measure;renderDrumGrid();}else paintPlayback();}}));}
+function play(forceAll=false){if(batteryRecording)return;if(playing){stopAudio();return;}const ensemble=batteryOpen&&marching(score.instrument),parts=ensemble?getBatteryParts():[score],offsets=C.measureOffsets(parts[0]),range=forceAll?'once':$('loop').value,from=forceAll||range==='all'?0:offsets[mi],to=range==='bar'?offsets[mi+1]:offsets.at(-1);
+ attempt(()=>sound.play(parts,{from,to,rate:Number($('rate').value),loop:range==='bar'||range==='all',allowEmpty:true,metronome:{enabled:$('metro').checked,tempo:score.tempo},onProgress:p=>{position=p;if(p.measure!==mi){mi=p.measure;renderDrumGrid();}else paintPlayback();}}));}
 function patterns(){fillSelect('pattern',[['','練習パターンを選ぶ'],...P.patterns.filter(p=>(patternGroup==='すべて'||p.group===patternGroup)&&(p.group!=='ドラムセット'||score.instrument==='ドラムセット')).map(p=>[p.id,p.label])],'');}
 function wire(){
  fillSelect('instrument',P.presets.map(p=>[p.name,p.name]),score.instrument);
@@ -319,7 +356,7 @@ function wire(){
  fillSelect('hand',[['auto','自動 R L'],['auto-tap','自動 r l'],['R','R フル右'],['L','L フル左'],['r','r タップ右'],['l','l タップ左'],['K','K キック'],['k','k 弱いキック'],['RF','RF 右足'],['LF','LF 左足'],['rf','rf 弱い右足'],['lf','lf 弱い左足'],['none','手順なし']],drumHand);
  fillSelect('group',['すべて',...new Set(P.patterns.map(p=>p.group))].map(g=>[g,g]),patternGroup);patterns();
  $('title').onchange=()=>attempt(()=>commit(C.withSettings(score,{title:$('title').value.trim()||'Untitled exercise'}),'曲名を変更'));
- $('instrument').onchange=()=>attempt(()=>{const name=$('instrument').value;if(score.measures.some(b=>b.events.some(e=>e.type==='note'))&&!confirm('楽器変更は新しい楽譜を開始します。続行しますか？')){renderDrumGrid();return;}const next=fresh(name);next.title=score.title;next.tempo=score.tempo;commit(next,'楽器を変更',null,0);patterns();});
+ $('instrument').onchange=()=>attempt(()=>{if($('instrument').value==='ドラムセット'&&batteryOpen)closeBattery();switchPart($('instrument').value);});
  $('tempo').onchange=()=>attempt(()=>commit(C.withSettings(score,{tempo:Number($('tempo').value)}),'テンポを変更'));
  $('meter').onchange=()=>attempt(()=>{const [num,den]=$('meter').value.split('/').map(Number);commit(C.setMeter(score,mi,[{num,den}],1),'拍子を変更');});
  $('duration').onchange=()=>{const v=$('duration').value;drumGridDen=v.startsWith('t')?v:Number(v);renderDrumGrid();};
@@ -331,10 +368,10 @@ function wire(){
  $('clear').onclick=()=>attempt(()=>{if(confirm('現在の小節を消去しますか？'))commit({...score,measures:score.measures.map((b,i)=>i===mi?{...b,events:[]}:b)},'小節を消去');});
  $('undo').onclick=()=>restore(undo,redo);$('redo').onclick=()=>restore(redo,undo);
  $('compact').onchange=renderDrumGrid;$('color').onclick=()=>attempt(()=>commit(C.withSettings(score,{drumColors:score.drumColors===false}),'配色を変更'));
- $('play').onclick=play;$('rate').onchange=()=>{if(playing){stopAudio();play();}};$('stop').onclick=stopAudio;
- $('new').onclick=()=>{if(confirm('新しい楽譜を開始しますか？'))commit(fresh(score.instrument),'新規楽譜',null,0);};
- $('save').onclick=()=>download(JSON.stringify(score,null,2),'StrokeLab.json','application/json');
- $('open').onchange=()=>attempt(async()=>{const file=$('open').files[0];if(!file)return;const next=JSON.parse(await file.text());if(next.clef!=='percussion'||!P.preset(C.soundName(next)))throw Error('対応する打楽器の楽譜を選んでください');commit(next,'読み込み完了',null,0);patterns();$('open').value='';});
+ $('play').onclick=()=>play();$('rate').onchange=()=>{if(playing){stopAudio();play();}};$('stop').onclick=stopAudio;
+ $('new').onclick=()=>{if(confirm('編成を含めて新しい楽譜を開始しますか？')){closeBattery();batteryParts={};undo=[];redo=[];score=fresh(score.instrument);mi=0;save();renderDrumGrid();}};
+ $('save').onclick=()=>download(JSON.stringify({schema:'stroke-lab.project.v2',active:score.instrument,parts:batteryParts,counts:batteryCounts},null,2),'StrokeLab.json','application/json');
+ $('open').onchange=()=>attempt(async()=>{const file=$('open').files[0];if(!file)return;const next=JSON.parse(await file.text());if(next.schema==='stroke-lab.project.v2'){const entries=Object.entries(next.parts||{});if(!entries.length||!next.parts[next.active]||entries.some(([name,p])=>!P.preset(name)||p.instrument!==name||p.clef!=='percussion'||C.validateScore(p).length))throw Error('プロジェクト形式が不正です');closeBattery();batteryParts=next.parts;batteryCounts={...batteryCounts,...next.counts};score=next.parts[next.active];batteryParts=mergePart(score);undo=[];redo=[];mi=0;save();renderDrumGrid();showToast('編成を読み込みました');}else{if(next.clef!=='percussion'||!P.preset(C.soundName(next)))throw Error('対応する打楽器の楽譜を選んでください');commit(next,'読み込み完了',null,0);}patterns();$('open').value='';});
  $('xml').onclick=()=>attempt(()=>download(window.KanadeExport.musicXML(score),'StrokeLab.musicxml','application/xml'));
  $('midi').onclick=()=>attempt(()=>download(window.KanadeMIDIExport.encode([score]),'StrokeLab.mid','audio/midi'));
  $('wav').onclick=()=>attempt(async()=>{const engine=new window.KanadeAudio.Engine();const buffer=await engine.renderAudio([score],mix,m=>showToast(m));download(window.KanadeAudioExport.wave(buffer),'StrokeLab.wav','audio/wav');showToast('WAV出力完了');});
@@ -342,5 +379,55 @@ function wire(){
  $('video').onclick=()=>attempt(()=>{if(drumExporting)drumAbort?.abort();else return exportDrumVideo(mi,score.measures.length-mi);});
  document.addEventListener('keydown',e=>{if(/INPUT|SELECT|TEXTAREA/.test(e.target.tagName))return;if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='z'){e.preventDefault();e.shiftKey?restore(redo,undo):restore(undo,redo);}if(e.code==='Space'){e.preventDefault();play();}if(e.key==='ArrowLeft')nav(mi-1);if(e.key==='ArrowRight')nav(mi+1);});
 }
-score=load();wire();renderDrumGrid();save();window.__strokeLabReady=true;
+
+function refreshBattery(){
+ if(!battery||!batteryOpen||batteryRecording)return;
+ if(batteryDirty){battery.setParts(getBatteryParts(),batteryCounts);batteryDirty=false;}
+ battery.setFocus($('batteryFocus').value,score.instrument);battery.progress(position,mi);
+ // The SVG image decodes asynchronously. Redraw once when idle.
+ if(!playing)battery.prepareCurrent(mi).then(()=>{if(batteryOpen&&!playing&&!batteryRecording)battery.progress(null,mi);}).catch(e=>$('batteryStatus').textContent=e.message);
+}
+async function openBattery(){
+ if(batteryOpen)return;
+ ensureBattery();$('batteryPanel').hidden=false;batteryOpen=true;$('batteryStatus').textContent='3Dを読み込み中';
+ try{if(!battery)battery=await Battery.create($('batteryCanvas'));if(!batteryOpen)return;for(const [key,id] of [['snare','countSnare'],['tenor','countTenor'],['cymbal','countCymbal']])$(id).value=batteryCounts[key];batteryDirty=true;refreshBattery();$('batteryStatus').textContent='3Dバッテリー準備完了';$('batteryPanel').scrollIntoView({block:'start',behavior:'smooth'});}
+ catch(e){closeBattery();showToast('3Dを起動できません：'+e.message,true);}
+}
+function closeBattery(){if(batteryRecording){batteryAbort?.abort();return;}if(!batteryOpen)return;stopAudio();batteryOpen=false;$('batteryPanel').hidden=true;}
+async function recordBattery(){
+ if(batteryRecording){batteryAbort?.abort();return;}
+ if(!battery||!batteryOpen)throw Error('3Dバッテリーを開いてください');
+ if(!window.MediaRecorder||!HTMLCanvasElement.prototype.captureStream)throw Error('このブラウザは動画出力に非対応です');
+ const parts=getBatteryParts(),plan=Play.region(Play.compile(parts));if(!plan.events.length)throw Error('書き出す音符がありません');if(plan.duration>120)throw Error('動画は120秒以内にしてください');
+ stopAudio();const Audio=window.AudioContext||window.webkitAudioContext;if(!Audio)throw Error('音声出力に非対応です');
+ const ctx=new Audio(),aborter=new AbortController(),signal=aborter.signal;let source,stream,recorder,raf=0,visibility;
+ batteryRecording=true;batteryAbort=aborter;$('batteryRecord').textContent='録画を中止';
+ const stop=()=>{if(recorder?.state==='recording')recorder.stop();try{source?.stop();}catch(_){}};
+ signal.addEventListener('abort',stop,{once:true});
+ visibility=()=>{if(document.hidden)aborter.abort();};document.addEventListener('visibilitychange',visibility);
+ const canvas=$('batteryCanvas'),original=[canvas.width,canvas.height],size=Number($('batteryQuality').value);
+ try{
+  await ctx.resume();$('batteryStatus').textContent='音声・楽譜を準備中';
+  battery.setParts(parts,batteryCounts);battery.setFocus($('batteryFocus').value,score.instrument);
+  await battery.prepareStaff();
+  const engine=new window.KanadeAudio.Engine(),buffer=await engine.renderAudio(parts,mix,m=>$('batteryStatus').textContent=m);
+  if(signal.aborted)throw Error('録画を中止しました');
+  canvas.width=size;canvas.height=Math.round(size*16/9);battery.draw(-.01,plan,0,0);
+  const dest=ctx.createMediaStreamDestination();source=ctx.createBufferSource();source.buffer=buffer;source.connect(dest);stream=canvas.captureStream(30);for(const track of dest.stream.getAudioTracks())stream.addTrack(track);
+  const mime=['video/mp4;codecs=avc1.42001E,mp4a.40.2','video/webm;codecs=vp8,opus','video/mp4','video/webm'].find(m=>MediaRecorder.isTypeSupported(m));
+  recorder=new MediaRecorder(stream,mime?{mimeType:mime,videoBitsPerSecond:size===1080?6000000:3500000}:undefined);
+  const chunks=[],done=new Promise((res,rej)=>{recorder.ondataavailable=e=>{if(e.data.size)chunks.push(e.data);};recorder.onstop=()=>res(new Blob(chunks,{type:recorder.mimeType||mime||'video/webm'}));recorder.onerror=e=>rej(e.error||Error('録画に失敗'));});
+  recorder.start(500);const origin=ctx.currentTime+.08;source.start(origin);
+  const frame=()=>{if(signal.aborted)return;const elapsed=ctx.currentTime-origin;battery.draw(elapsed,plan);$('batteryStatus').textContent='録画中 '+Math.min(100,Math.max(0,Math.round(elapsed/buffer.duration*100)))+'%';if(elapsed<buffer.duration+.15)raf=requestAnimationFrame(frame);else stop();};raf=requestAnimationFrame(frame);
+  const blob=await done;if(signal.aborted)throw Error('録画を中止しました');if(!blob.size)throw Error('動画データが空です');download(blob,'StrokeLab-Drumline.'+(blob.type.includes('mp4')?'mp4':'webm'),blob.type);$('batteryStatus').textContent='動画を出力しました';
+ }finally{cancelAnimationFrame(raf);stop();stream?.getTracks().forEach(t=>t.stop());document.removeEventListener('visibilitychange',visibility);await ctx.close().catch(()=>{});canvas.width=original[0];canvas.height=original[1];batteryRecording=false;batteryAbort=null;$('batteryRecord').textContent='3D 縦型動画出力';batteryDirty=true;refreshBattery();}
+}
+function wireBattery(){
+ $('batteryOpen').onclick=()=>attempt(openBattery);$('batteryClose').onclick=closeBattery;
+ $('batteryFocus').onchange=()=>{if(batteryRecording)return;refreshBattery();};
+ for(const [key,id] of [['snare','countSnare'],['tenor','countTenor'],['cymbal','countCymbal']])$(id).onchange=()=>attempt(()=>{if(batteryRecording)return;stopAudio();batteryCounts[key]=Math.max(0,Math.min(12,Math.round(Number($(id).value)||0)));$(id).value=batteryCounts[key];save();refreshBattery();});
+ $('batteryPlay').onclick=()=>play(true);$('batteryStop').onclick=stopAudio;$('batteryRecord').onclick=()=>attempt(recordBattery);
+}
+
+loadBattery();score=load();batteryParts[score.instrument]=score;wire();wireBattery();renderDrumGrid();save();window.__strokeLabReady=true;
 })();
