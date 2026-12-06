@@ -402,7 +402,8 @@
   }
   function normalPitch(p) {
     if (!p || !STEPS.includes(p.step) || !Number.isInteger(p.octave) || p.octave < 0 || p.octave > 8 || !Number.isInteger(p.alter) || p.alter < -2 || p.alter > 2) throw new Error('音高が正しくありません');
-    return { id:p.id || uid(), step:p.step, alter:p.alter, octave:p.octave };
+    if(p.sticking!==undefined&&!['R','L','K','RF','LF'].includes(p.sticking))throw Error('スティッキングが不正です');
+    return { id:p.id || uid(), step:p.step, alter:p.alter, octave:p.octave,...(p.sticking?{sticking:p.sticking}:{}) };
   }
   function pitchMidi(p) { return (p.octave+1)*12 + NOTES[p.step] + p.alter; }
   function diatonicNumber(p) { return (p.octave+1)*7 + STEPS.indexOf(p.step); }
@@ -478,6 +479,7 @@
     if(score.sound!==undefined&&(typeof score.sound!=='string'||score.sound.length>120))errors.push('再生音源が不正です');
     if(score.staffLines!==undefined&&(!Number.isInteger(score.staffLines)||score.staffLines<1||score.staffLines>5))errors.push('譜線数が不正です');
     if(score.transposition!==undefined&&!Object.hasOwn(TRANSPOSITIONS,score.transposition))errors.push('移調設定が不正です');
+    if(score.drumColors!==undefined&&typeof score.drumColors!=='boolean')errors.push('打楽器の配色が不正です');
     if(score.notehead!==undefined&&!['normal','cross'].includes(score.notehead))errors.push('符頭が不正です');
     if (!Number.isInteger(score.key) || score.key < -7 || score.key > 7) errors.push('調号が不正です');
     if (!Number.isInteger(score.tempo) || score.tempo < 20 || score.tempo > 300) errors.push('テンポが不正です');
