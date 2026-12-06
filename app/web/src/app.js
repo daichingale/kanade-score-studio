@@ -35,7 +35,7 @@
   let pointerOctaveShift=0,keyboardGhost=false,pendingTieId=null;
   let tupletEnabled=false,tupletNext=null;
   let tupletPreference={actual:3,normal:2,unit:8};
-  let selectionRange=null,rangeAnchor=null,clipboard=null,preferMeasureClipboard=false,overwriteMode=false;
+  let selectionRange=null,rangeAnchor=null,clipboard=null,preferMeasureClipboard=false,overwriteMode=false,selectionFilter=null;
   const isEntryMode=()=>$('scoreOverview').hidden?editMode==='entry':overviewMode==='entry';
   const isOverwriteEntry=()=>overwriteMode&&isEntryMode();
   let overviewMode='select',overviewExtend=false,overviewDocument=null,overviewPasteTarget=null;
@@ -280,8 +280,11 @@
     if(window.KanadeCollab?.blocked)throw Error('同期の確認を先に完了してください');
     if(next===score)return;
     const previousScore=documentScore(),scope=voiceScope,staff=staffScope,staffNumber=activeStaff;
+    const voiceMeasure=options.crossVoice?Math.max(0,caretAfter?.mi??scope?.mi??0):scope?.mi;
     let editedPart=next;
-    if(scope){
+    if(scope&&options.crossVoice){
+      editedPart=next;
+    }else if(scope){
       const {mi,part}=scope,current=score.measures[mi],edited=next.measures[mi];
       if(options.document||next.measures.length!==score.measures.length||edited?.id!==current.id||
         next.measures.some((bar,index)=>index!==mi&&bar!==score.measures[index])||
@@ -318,7 +321,7 @@
     stopAudioForEdit();lastEnteredId=null;pendingTieId=null;keyboardGhost=false;selectionRange=rangeAfter?{...rangeAfter}:null;if(!selectionRange)rangeAnchor=null;loadScore(nextDocument,partIndex);
     if(scope){
       if(scope.staff===2)setActiveStaff(2,{keepCaret:false});
-      setVoiceScope(scope.mi);
+      setVoiceScope(Math.min(voiceMeasure,score.measures.length-1));
     }
     else if(staffNumber===2)setActiveStaff(2,{keepCaret:false});
     selected=selectedId;activeMeasure=Math.min(measureIndex,score.measures.length-1);
@@ -820,6 +823,51 @@
     const spans=C.eventSpans(placed.score,placed.mi);
     const index=spans.findIndex(span=>span.start===placed.tick);
     commit(placed.score,'前小節を複製',null,placed.mi,{mi:placed.mi,index:Math.max(0,index)});
+  }
+  function repeatForwardSelection(){
+    const [first,last]=measureBounds();
+    const layer=editingLayer();
+    const next=B.repeatForward(layer,first,last);
+    const mi=Math.min(last+1,next.measures.length-1);
+    commitEditingLayer(next,'選択を次の小節へ繰り返しました',next.measures[mi].events[0]?.id||null,mi,{mi,index:0});
+  }
+  function fillSelectionWithRests(){
+    const [first,last]=measureBounds(),layer=editingLayer(),next=B.fillWithRests(layer,first,last);
+    if(next===layer)throw new Error('この範囲はすでに全休符です');
+    commitEditingLayer(next,'小節を全休符にしました',null,first,{mi:first,index:0});
+  }
+  function respellSelection(){
+    const ids=selectedIds(true);
+    if(!ids.length)throw new Error('異名同音にしたい音符を選択してください');
+    const next=B.respell(score,ids,selectionFilter);
+    if(selectionRange)commitBatch(next,'異名同音に書き換え');
+    else commit(next,'異名同音に書き換え',ids[0],getSelected()?.mi??caret.mi);
+  }
+  function cycleSelectionFilter(){
+    selectionFilter=selectionFilter==='top'?'bottom':selectionFilter==='bottom'?null:'top';
+    render();
+    const label=selectionFilter==='top'?'選択フィルタ · 和音の最高音':selectionFilter==='bottom'?'選択フィルタ · 和音の最低音':'選択フィルタを解除しました';
+    $('statusText').textContent=label;
+    if(!$('scoreOverview').hidden)$('overviewFeedback').textContent=label;
+  }
+  function rebeamSelection(){
+    const [first,last]=measureBounds(),layer=editingLayer(),next=B.rebeam(layer,first,last);
+    if(next===layer)throw new Error('整える連桁がありません');
+    commitEditingLayer(next,'連桁を拍子どおりに戻しました',selected,caret.mi,{...caret});
+  }
+  function explodeSelection(){
+    if(voiceScope||activeStaff===2)throw new Error('第1声部の上段で和音を分けてください');
+    if(!ensemble)throw new Error('分けるには下にパートが必要です');
+    const [first,last]=measureBounds();
+    const next=B.explode(editionDocument(),partIndex,first,last);
+    commit(C.scoreParts(next)[partIndex],'和音を下のパートへ分けました',selected,caret.mi,{...caret},null,{document:next});
+  }
+  function reduceSelection(){
+    if(voiceScope||activeStaff===2)throw new Error('第1声部の上段でパートをまとめてください');
+    if(!ensemble)throw new Error('まとめる下のパートがありません');
+    const [first,last]=measureBounds();
+    const reduced=B.reduce(editionDocument(),partIndex,first,last);
+    commit(C.scoreParts(reduced.document)[partIndex],`${reduced.count}パートを和音にまとめました`,selected,caret.mi,{...caret},null,{document:reduced.document});
   }
   function switchPart(index,measure=caret.mi){
     if(!ensemble||index<0||index>ensemble.ensembleParts.length)return;
@@ -1808,7 +1856,7 @@
       for(const [label,steps]of [['−8度',-7],['−1段',-1],['＋1段',1],['＋8度',7]]){
         const button=document.createElement('button');button.textContent=label;button.disabled=!ids.length;button.onclick=()=>noteStep(selected,steps);row.append(button);
       }
-      host.append(row);const hint=document.createElement('p');hint.className='info-copy';hint.textContent='↑↓・Shift+↑↓でまとめて移調。Ctrl+C / X / Vでコピー・切り取り・貼り付け。Deleteは拍を保って消去します。';host.append(hint);return;
+      host.append(row);const hint=document.createElement('p');hint.className='info-copy';hint.textContent='↑↓・Shift+↑↓でまとめて移調。Kで最高音／最低音だけ。Ctrl+C / X / Vでコピー・切り取り・貼り付け。Deleteは拍を保って消去し、小節が空なら次の小節へ続きます。';host.append(hint);return;
     }
     if(!found) {
       const span=C.eventSpans(score,caret.mi)[caret.index];
@@ -2264,7 +2312,8 @@
     }
     $('removeMeasure').disabled=score.measures.length===1&&!score.measures[0].events.length;
     $('pasteSelection').disabled=!canPasteSelection();
-    $('selectionInfo').textContent=selectionRange?`${selectionLabel()}を選択`:getSelected()?'音符・休符を選択':'カーソル位置から編集';
+    const filterLabel=selectionFilter==='top'?' · 最高音':selectionFilter==='bottom'?' · 最低音':'';
+    $('selectionInfo').textContent=(selectionRange?`${selectionLabel()}を選択`:getSelected()?'音符・休符を選択':'カーソル位置から編集')+filterLabel;
     renderTools();renderInspector();updateGhost();renderEnsemble();refreshOverview();renderRangeDirection();transport?.refresh();
     renderDrumGrid();
     if($('sparkDialog')?.open)sparkUI?.refreshPhrases?.();
@@ -2512,7 +2561,8 @@
     commit(C.addChordPitch(score,found.event.id,pitch),'和音に音を追加',found.event.id,found.mi);
   }
   function changePitchSemitone(delta) {
-    if(selectionRange){commitBatch(B.transpose(score,selectedIds(true),delta,true),'範囲を半音移動');return;}
+    const ids=selectedIds(true);
+    if(ids.length&&(selectionRange||selectionFilter)){commitBatch(B.transposeFiltered(score,ids,delta,true,selectionFilter),selectionFilter?'フィルタして半音移動':'範囲を半音移動');return;}
     const found=getSelected();
     if(!tupletEnabled&&found?.event.type==='note')commit(C.changeSemitone(score,found.event.id,delta),'半音移動',found.event.id,found.mi);
     else setAlter(String(Math.max(-2,Math.min(2,(alter==='auto'?C.keyAlter(previewStep,score.key):Number(alter))+delta))));
@@ -2585,6 +2635,13 @@
     ['ショートカット一覧','shortcut help f1 keyboard',()=>shortcutsSheet?.open(),'F1'],
     ['クイック作成（吹奏楽）','template wind quick start ensemble',()=>$('quickStartOpen')?.click(),''],
     ['前小節を複製','repeat bar maesetsu',()=>repeatPreviousBar(),'`'],
+    ['選択を次の小節へ繰り返す','repeat forward jishosetsu',()=>repeatForwardSelection(),'Shift+`'],
+    ['小節を全休符にする','fill rests zenkyufu',()=>fillSelectionWithRests(),'F4'],
+    ['異名同音に書き換える','enharmonic respell imei',()=>respellSelection(),'J'],
+    ['選択フィルタ（最高音・最低音）','selection filter saiko saitei',()=>cycleSelectionFilter(),'K'],
+    ['連桁を拍子どおりに戻す','rebeam renko',()=>rebeamSelection(),';'],
+    ['和音を下のパートへ分ける','explode wakion part',()=>explodeSelection(),'Ctrl+Shift+E'],
+    ['下のパートを和音にまとめる','reduce gassho part',()=>reduceSelection(),'Ctrl+Shift+M'],
     ['リアルタイム録音入力','record quantize MIDI performance',()=>performancePanel.open('record'),''],
     ['コード名から和音を入力','chord symbol jazz harmony',()=>performancePanel.open('chord'),''],
     ['ひらめき','spark inspiration 作曲 インスピレーション',()=>openSpark(),''],
@@ -3161,36 +3218,40 @@
       commitInput(result,kind==='rest'?'休符を入力':'音符を入力');
     });
   }
+  function editingLayer(){
+    const part=canonicalPart();
+    if(voiceScope?.staff===2)return C.voiceScore(C.staffScore(part,2),2);
+    if(voiceScope)return C.voiceScore(part,2);
+    return score;
+  }
+  function commitEditingLayer(next,label,selectedId,mi,caretAfter){
+    if(!voiceScope){commit(next,label,selectedId,mi,caretAfter);return;}
+    const part=voiceScope.part;
+    const full=voiceScope.staff===2
+      ?C.mergeStaff(part,2,C.mergeVoice(C.staffScore(part,2),2,next))
+      :C.mergeVoice(part,2,next);
+    commit(full,label,selectedId,mi,caretAfter,null,{crossVoice:true});
+  }
   function deleteSelected(keyboard=false,forward=false) {
     if(selectionRange){
-      const next=B.clearRange(score,selectionRange.start,selectionRange.end);
-      const after={mi:caret.mi,index:Math.min(caret.index,C.eventSpans(next,caret.mi).length-1)};
-      commit(next,'範囲を消去',null,after.mi,after,selectionRange);
+      const next=selectionFilter?B.deleteFiltered(score,selectionRange.start,selectionRange.end,selectionFilter):B.clearRange(score,selectionRange.start,selectionRange.end);
+      const after={mi:caret.mi,index:Math.min(caret.index,Math.max(0,C.eventSpans(next,caret.mi).length-1))};
+      commit(next,selectionFilter==='top'?'最高音を消去':selectionFilter==='bottom'?'最低音を消去':'範囲を消去',null,after.mi,after,selectionRange);
       return;
     }
-    const mi=caret.mi;
-    let found=getSelected();
-    if(keyboard&&!found){
-      // From an implicit rest, Backspace can remove the preceding written event.
-      const events=score.measures[mi].events,index=Math.min(caret.index-1,events.length-1);
-      if(index>=0)found={mi,index,event:events[index]};
+    const found=getSelected();
+    if(selectionFilter&&found?.event.type==='note'&&found.event.pitches.length>1){
+      const slot=B.slot(score,{mi:found.mi,index:found.index});
+      const next=B.deleteFiltered(score,slot.start,slot.end,selectionFilter);
+      commit(next,selectionFilter==='top'?'最高音を消去':'最低音を消去',found.event.id,found.mi,{mi:found.mi,index:found.index});
+      return;
     }
-    if(!found){if(!keyboard)showToast('削除する音符・休符を選択してください');return;}
-    if(found.event.type==='rest'&&found.event.tuplet){
-      moveCaret(1,false,false);return;
-    }
-    const next=C.deleteEvent(score,found.event.id),bar=next.measures[found.mi];
-    if(found.event.type==='note'&&!bar.events.some(e=>e.type==='note')){
-      if(bar.events.some(e=>e.tuplet))bar.events=[];
-      else bar.events.splice(found.index,1);
-    }
-    // After note deletion, prefer the previous note. After rest deletion, stay at the edited beat.
-    const events=next.measures[found.mi].events;
-    let previous=Math.min(found.index-1,events.length-1);
-    while(previous>=0&&events[previous].type!=='note')previous--;
-    const after={mi:found.mi,index:Math.min(found.index,C.eventSpans(next,found.mi).length-1)};
-    const target=forward||found.event.type==='rest'?events[after.index]:events[previous];
-    commit(next,'音符・休符を削除',target?.id||null,found.mi,after);
+    if(found?.event.type==='rest'&&found.event.tuplet){moveCaret(1,false,false);return;}
+    if(!keyboard&&!found){showToast('削除する音符・休符を選択してください');return;}
+    const layer=editingLayer();
+    const step=B.deleteStep(layer,found?.mi??caret.mi,found?found.index:caret.index,{forward});
+    if(step.score===layer){if(!keyboard)showToast('削除する音符・休符を選択してください');return;}
+    commitEditingLayer(step.score,step.crossed?(forward?'次の小節の音符を削除':'前の小節の音符を削除'):'音符・休符を削除',step.selectedId,step.mi,{mi:step.mi,index:step.index});
   }
   function setupPitchDrag(){
     const host=$('scoreHost');
@@ -3359,21 +3420,7 @@
     $('scoreOverview').addEventListener('close',()=>close());
     window.addEventListener('resize',()=>close());
   }
-  function deleteAtCursor(){
-    if(voiceScope){deleteSelected(true,true);return;}
-    const mi=caret.mi,cap=C.barTicks(score,mi),offsets=C.measureOffsets(score);
-    const wholeSelected=!selectionRange||(selectionRange.start===offsets[mi]&&selectionRange.end===offsets[mi+1]);
-    if(wholeSelected&&!editionDocument().bassPart&&score.measures.length>1&&engravingParts().every(part=>{
-      const bar=part.measures[mi];
-      return !bar?.directions?.length&&!bar?.voice2?.length&&(!bar?.events.length||
-        (bar.events.length===1&&bar.events[0].type==='rest'&&C.usedTicks(bar)===cap));
-    })){
-      const next=C.removeMeasure(score,mi),target=Math.min(mi,next.measures.length-1);
-      commit(next,'空小節を削除',null,target,{mi:target,index:0});
-      return;
-    }
-    deleteSelected(true,true);
-  }
+  function deleteAtCursor(){deleteSelected(true,true);}
   function download(content,filename,type) {
     const blob=new Blob([content],{type});const url=URL.createObjectURL(blob);
     const a=document.createElement('a');a.href=url;a.download=filename;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1500);
@@ -3509,7 +3556,12 @@
     });
   }
   function noteStep(id,by) {
-    if(selectionRange){attempt(()=>commitBatch(B.transpose(score,selectedIds(true),by),'範囲を移調'));return;}
+    const ids=selectedIds(true);
+    if(!ids.length)return;
+    if(selectionRange||selectionFilter){
+      attempt(()=>commitBatch(B.transposeFiltered(score,ids,by,false,selectionFilter),selectionFilter?'フィルタして移調':Math.abs(by)===7?'範囲をオクターブ移動':'範囲を移調'));
+      return;
+    }
     const found=getSelected();if(!found||found.event.type!=='note')return;
     attempt(()=>{
       const next=C.changeEvent(score,id,e=>{
@@ -3920,6 +3972,13 @@
     $('selectToEnd').onclick=()=>selectToEdge(true);
     $('insertMeasureBefore').onclick=()=>attempt(insertMeasureBefore);
     $('duplicateMeasures').onclick=()=>attempt(duplicateMeasures);
+    $('repeatForward').onclick=()=>attempt(repeatForwardSelection);
+    $('fillRests').onclick=()=>attempt(fillSelectionWithRests);
+    $('respellNotes').onclick=()=>attempt(respellSelection);
+    $('cycleFilter').onclick=()=>cycleSelectionFilter();
+    $('rebeamNotes').onclick=()=>attempt(rebeamSelection);
+    $('explodeParts').onclick=()=>attempt(explodeSelection);
+    $('reduceParts').onclick=()=>attempt(reduceSelection);
     $('commandBtn').onclick=toggleCommands;
     $('commandClose').onclick=()=>closeCommands();
     for(const name of Object.keys(commandGroups)){
@@ -4118,6 +4177,8 @@
         if(e.key.toLowerCase()==='z'){e.preventDefault();e.shiftKey?redoAction():undoAction();return;}
         if(e.key.toLowerCase()==='y'){e.preventDefault();redoAction();return;}
         if(e.key.toLowerCase()==='s'){e.preventDefault();save();return;}
+        if(!editing&&e.shiftKey&&e.key.toLowerCase()==='e'){e.preventDefault();attempt(explodeSelection);return;}
+        if(!editing&&e.shiftKey&&e.key.toLowerCase()==='m'){e.preventDefault();attempt(reduceSelection);return;}
         return;
       }
       if(!editing&&e.altKey&&!e.ctrlKey&&!e.metaKey) {
@@ -4136,10 +4197,11 @@
         return;
       }
       if(e.key==='F1'){e.preventDefault();shortcutsSheet?.open();return;}
+      if(e.key==='F4'&&!editing){e.preventDefault();attempt(fillSelectionWithRests);return;}
       if(e.key==='Tab'&&!e.shiftKey&&!editing&&ensemble&&!e.target.closest('dialog,textarea,input,select,[contenteditable]')){
         e.preventDefault();attempt(()=>switchNextPart(!e.shiftKey));return;
       }
-      if(e.key==='`'&&!e.shiftKey&&!editing){e.preventDefault();attempt(repeatPreviousBar);return;}
+      if((e.key==='`'||e.code==='Backquote')&&!editing&&!e.ctrlKey&&!e.metaKey&&!e.altKey){e.preventDefault();attempt(e.shiftKey?repeatForwardSelection:repeatPreviousBar);return;}
       if((e.key==='\\'||e.code==='IntlRo'||e.code==='Backslash')&&!editing&&!e.ctrlKey&&!e.metaKey&&!e.altKey){
         e.preventDefault();attempt(toggleActiveStaff);return;
       }
@@ -4159,7 +4221,7 @@
       if(e.key==='Delete'||e.key==='Backspace'){
         if(target.closest('dialog'))return;
         e.preventDefault();
-        attempt(e.key==='Delete'?deleteAtCursor:()=>deleteSelected($('scoreOverview').hidden));
+        attempt(()=>deleteSelected(true,e.key==='Delete'));
         return;
       }
       if(e.key==='Escape'){e.preventDefault();selectionRange=null;rangeAnchor=null;chordMode=false;render();setMode('select');return;}
@@ -4217,6 +4279,9 @@
       if(e.key.toLowerCase()==='n'){e.preventDefault();setMode('entry');focusScore();return;}
       if(e.key.toLowerCase()==='v'){e.preventDefault();setMode('select');return;}
       if(e.key===' '){e.preventDefault();play();return;}
+      if(!e.shiftKey&&e.key.toLowerCase()==='j'){e.preventDefault();attempt(respellSelection);return;}
+      if(!e.shiftKey&&e.key.toLowerCase()==='k'){e.preventDefault();cycleSelectionFilter();return;}
+      if(e.key===';'){e.preventDefault();attempt(rebeamSelection);return;}
       const letter=e.key.toUpperCase();
       if(C.STEPS.includes(letter)&&e.key.length===1){e.preventDefault();if(e.shiftKey)attempt(()=>addPitch(letter));else insert('note',letter);return;}
       if(e.key===','||e.key==='0'){e.preventDefault();insert('rest');return;}
