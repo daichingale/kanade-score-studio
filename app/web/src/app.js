@@ -1887,13 +1887,15 @@
   }
   function drumNewPitch(row,slot,hand=drumHand){
     const foot=row[2]==='KICK';
-    return {step:row[0],octave:row[1],alter:0,...(hand==='none'?{}:{sticking:hand==='auto'?(foot?'K':slot%2?'L':'R'):hand})};
+    const auto=foot?'K':slot%2?'L':'R';
+    const sticking=hand==='auto'?auto:hand==='auto-tap'?auto.toLowerCase():hand;
+    return {step:row[0],octave:row[1],alter:0,...(hand==='none'?{}:{sticking})};
   }
   function drumWithTechnique(event,tech=drumTechnique){
     const result={...event,articulations:(event.articulations||[]).filter(m=>!['accent','drum-ghost','tremolo-1'].includes(m))};
     if(tech==='normal'){delete result.graces;return result;}
     if(tech!=='flam')delete result.graces;
-    if(tech==='flam'){result.graces=[C.normalPitch({...event.pitches[0],id:undefined,sticking:undefined})];}
+    if(tech==='flam'){const pitch=event.pitches[0],hand=pitch.sticking?.toUpperCase();result.graces=[C.normalPitch({...pitch,id:undefined,sticking:hand==='R'?'l':hand==='L'?'r':undefined})];}
     else if(tech==='ghost'){result.articulations=[...new Set([...(event.articulations||[]).filter(m=>m!=='accent'&&m!=='marcato'),'drum-ghost'])];}
     else if(tech==='diddle'){result.articulations=[...new Set([...(event.articulations||[]).filter(m=>m!=='tremolo-1'&&m!=='tremolo-2'&&m!=='tremolo-3'),'tremolo-1'])];}
     else if(tech==='accent'){result.articulations=[...new Set([...(event.articulations||[]).filter(m=>m!=='drum-ghost'),'accent'])];}
@@ -1935,16 +1937,50 @@
     const next=C.placeEventAt(score,mi,tick,hit,{overwrite:false});
     commit(next.score,'ドラムグリッド',hit.id,mi);
   }
-  function drumPattern(mi,pattern){
-    if(voiceScope||staffScope)throw Error('第1声部で操作してください');
-    const cap=C.barTicks(score,mi),rows=drumGridRows(score),bar=score.measures[mi];
-    if(bar.events.some(e=>e.type==='note')&&!confirm('この小節の第1声部を練習パターンで置き換えますか？'))return;
-    const row=rows.find(r=>r[2]==='SNARE')||rows[0],events=[],unit=C.WHOLE/16;
-    for(let tick=0,i=0;tick+unit<=cap;tick+=unit,i++){
-      const hand=pattern[i%pattern.length],pitch=drumNewPitch(row,i,hand);events.push(C.makeNote(pitch,16));
+  function buildDrumPattern(part,mi,pattern,offset=0){
+    const cap=C.barTicks(part,mi),rows=drumGridRows(part),spec=drumGridSpec(pattern.grid);
+    const center=rows.find(r=>r[2]==='SNARE')||rows[0],slots=drumGridSlots(cap,pattern.grid).filter(slot=>slot.full);
+    const events=[];
+    for(const [i,slot] of slots.entries()){
+      const index=offset+i,token=pattern.steps[index%pattern.steps.length];
+      let event;
+      if(token==='-')event=C.makeRest(spec.den);
+      else{
+        const hand=token.at(-1),tech=token.length>1?(token[0]==='f'?'flam':'diddle'):'normal';
+        let row=center;
+        if(pattern.route==='around')row=rows[index%rows.length];
+        else if(pattern.route==='double')row=rows[Math.floor(index/2)%rows.length];
+        else if(pattern.route==='bounce'&&rows.length>1){const cycle=2*(rows.length-1),p=index%cycle;row=rows[p<rows.length?p:cycle-p];}
+        let pitches=[drumNewPitch(row,index,hand)];
+        if(pattern.route==='rock'||pattern.route==='sixteen'){
+          const hh=rows.find(r=>r[2]==='HI-HAT'),sn=rows.find(r=>r[2]==='SNARE'),bd=rows.find(r=>r[2]==='KICK');
+          if(hh&&sn&&bd){
+            const beat=Math.floor(slot.tick/C.TPQ),onset=slot.tick%C.TPQ===0;
+            pitches=[drumNewPitch(hh,index,hand)];
+            if(onset)pitches.push(drumNewPitch(beat%2?sn:bd,index,beat%2?'L':'K'));
+          }
+        }
+        event=C.makeNote(pitches[0],spec.den);
+        event.pitches=C.normalizeChord(pitches);
+        if(tech!=='normal')event=drumWithTechnique(event,tech);
+      }
+      if(spec.actual)event.tuplet={actual:spec.actual,normal:spec.normal,unit:spec.den,index:slot.slot};
+      events.push(event);
     }
+    return {events,steps:slots.length};
+  }
+  function drumPattern(mi,id){
+    if(voiceScope||staffScope)throw Error('第1声部で操作してください');
+    const pattern=window.KanadePercussion.pattern(id);
+    if(!pattern)throw Error('練習パターンが見つかりません');
+    const bar=score.measures[mi];
+    if(bar.events.some(e=>e.type==='note')&&!confirm('この小節の第1声部を練習パターンで置き換えますか？'))return;
+    const {events}=buildDrumPattern(score,mi,pattern);
+    if(!events.length)throw Error('この小節にはパターンの音価が収まりません');
     const next={...score,measures:score.measures.map((b,i)=>i===mi?{...b,events}:b)};
-    commit(next,'ルーディメンツ',events[0]?.id||null,mi);
+    const errors=C.validateScore(next);if(errors.length)throw Error(errors[0]);
+    drumGridDen=pattern.grid;
+    commit(next,'ルーディメンツ：'+pattern.label,events[0]?.id||null,mi);
   }
   function drumProgress(position){
     drumPlaying=position;
@@ -2111,7 +2147,7 @@
     controls.append(
       select('グリッド音価・連符',drumGridOptions(),[3,5,6].includes(drumGridDen)?'t'+drumGridDen:String(drumGridDen),v=>{drumGridDen=v.startsWith('t')?v:Number(v);renderDrumGrid();}),
       select('編集ツール',[['hit','入力・消去'],['stick','手順のみ'],['tech','奏法のみ']],drumTool,v=>drumTool=v),
-      select('スティッキング',[['auto','手順 自動'],['none','手順なし'],['R','R'],['L','L'],['K','K'],['RF','RF'],['LF','LF']],drumHand,v=>drumHand=v),
+      select('スティッキング',[['auto','自動：R L'],['auto-tap','自動：r l'],['none','手順なし'],['R','R フル右'],['L','L フル左'],['r','r タップ右'],['l','l タップ左'],['K','K キック'],['k','k 弱いキック'],['RF','RF 右足'],['LF','LF 左足'],['rf','rf 弱い右足'],['lf','lf 弱い左足']],drumHand,v=>drumHand=v),
       select('奏法',[['normal','通常'],['accent','アクセント'],['ghost','ゴースト'],['flam','フラム'],['diddle','ディドル']],drumTechnique,v=>drumTechnique=v),
       btn(part.drumColors===false?'カラー譜 ON':'白黒譜',()=>attempt(()=>commit(C.withSettings(score,{drumColors:part.drumColors===false}),'打楽器の配色'))));
     const practice=make('div');practice.className='drum-controls drum-practice-controls';
@@ -2119,7 +2155,7 @@
     practice.append(btn('▶ 小節ループ',()=>{if(transport.isLoop())transport.stop();else transport.loopMeasures(mi,mi,null,'part');}),btn('■ 停止',()=>stopAudio()),rate,
       btn($('mixMetronome').checked?'クリック ON':'クリック OFF',()=>{$('mixMetronome').checked=!$('mixMetronome').checked;renderDrumGrid();}),
       btn('加速練習',()=>{transport.stop();transport.loopMeasures(mi,mi,{start:Number(rate.value),end:Math.max(1.25,Number(rate.value)),step:.05},'part');}),
-      select('練習パターン',[['','基礎パターン'],['RL','シングル'],['RRLL','ダブル'],['RLRRLRLL','パラディドル']], '',v=>{if(v)attempt(()=>drumPattern(mi,v));}),
+      select('練習パターン',[['','練習パターンを選ぶ'],...window.KanadePercussion.patterns.filter(p=>p.group!=='ドラムセット'||part.instrumentKey==='drumSet'||C.soundName(part)==='ドラムセット').map(p=>[p.id,p.group+'｜'+p.label])], '',v=>{if(v)attempt(()=>drumPattern(mi,v));}),
       select('動画範囲',[['1','動画：1小節'],['2','動画：2小節'],['4','動画：4小節'],['all','動画：残り全部']],drumVideoCount,v=>drumVideoCount=v),
       btn(drumExporting?'動画出力を中止':'練習動画出力',()=>{if(drumExporting){drumAbort?.abort();return;}exportDrumVideo(mi,drumVideoCount==='all'?part.measures.length-mi:Number(drumVideoCount)).catch(e=>showToast(e.message,true));}));
     const quick=make('div');quick.className='drum-quick';
