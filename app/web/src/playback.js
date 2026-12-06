@@ -81,7 +81,7 @@
               else{
                 const releases=marks.filter(mark=>Object.hasOwn(gates,mark)).map(mark=>gates[mark]);
                 const gate=ties.start?1:Math.min(...(releases.length?releases:[.96]));
-                const attack=marks.includes('marcato')?1.35:marks.includes('accent')?1.23:1;
+                const attack=marks.includes('drum-ghost')?.35:marks.includes('marcato')?1.35:marks.includes('accent')?1.23:1;
                 const graces=note.graces||[];
                 const stolen=graces.length?Math.min(ticks*.3,graces.length*C.TPQ/12):0;
                 graces.forEach((pitch,graceIndex)=>{
@@ -91,6 +91,11 @@
                 });
                 previous={start:onset+stolen,end:onset+ticks*gate,part:track.id,instrument,offset,pitches:note.pitches,
                   emphasis:attack*(punch.get(writtenTick)||1),points};
+                if(track.clef==='percussion'&&!ties.start&&marks.includes('tremolo-1')){
+                  const middle=onset+(ticks+stolen)/2;
+                  events.push({...previous,end:middle,emphasis:previous.emphasis*.95});
+                  previous={...previous,start:middle,emphasis:previous.emphasis*.9};
+                }
                 events.push(previous);soundingTracks.add(track.id);
               }
               for(const pitch of note.pitches)midis.add(C.pitchMidi(pitch)+offset);
