@@ -96,7 +96,11 @@
         result+=musicGlyph(cp,x-24,y,color,'accidental');
       }
       accState.set(p.step+p.octave,p.alter);
-      result+=musicGlyph(settings.notehead==='cross'?0xe0a9:e.den===1?0xe0a2:e.den===2?0xe0a3:0xe0a4,x,y,color,'notehead',true);
+      const percussion=typeof globalThis!=='undefined'?globalThis.KanadePercussion:null;
+      const name=C.soundName(settings);
+      const headColor=clef==='percussion'&&settings.drumColors!==false&&!selected?percussion?.color(name,p)||color:color;
+      const cross=settings.notehead==='cross'||clef==='percussion'&&percussion?.cross(name,p);
+      result+=musicGlyph(cross?0xe0a9:e.den===1?0xe0a2:e.den===2?0xe0a3:0xe0a4,x,y,headColor,'notehead',true);
     });
     if(e.den>=2) {
       const root=down?Math.min(...ys):Math.max(...ys);
@@ -323,7 +327,7 @@
     const events=score.measures[mi].events;
     const ys=events.flatMap(e=>e.pitches.map(p=>diatonicY(p,top,score.clef,score.staffLines||5)));
     return {above:Math.min(top-38,...ys.map(y=>y-65),...brackets.map(b=>b.y-19)),
-      below:Math.max(top+(events.some(e=>e.lyric)?115:84),...ys.map(y=>y+46))};
+      below:Math.max(top+(events.some(e=>e.lyric||e.pitches?.some(p=>p.sticking))?115:84),...ys.map(y=>y+46))};
   }
   function directionMarkup(score,mi,g,brackets){
     const {above,below}=directionBaselines(score,mi,g.top,brackets);
@@ -415,7 +419,7 @@
                 if(tie.stop&&eventIndex===0)out.push(curve(x0+2,x-8));
               }
             }
-            if(e.lyric) out.push(`<text x="${x}" y="${top+91}" text-anchor="middle" font-size="17" fill="${black}" font-family="sans-serif">${esc(e.lyric)}</text>`);
+            const sticking=globalThis.KanadePercussion?.sticking(e); if(e.lyric||sticking) out.push(`<text x="${x}" y="${top+91}" text-anchor="middle" font-size="17" fill="${black}" font-family="sans-serif">${esc([e.lyric,sticking].filter(Boolean).join(" "))}</text>`);
           }
           const previous=all[eventIndex-1];
           const left=layout===MOBILE?Math.min(25,(previous?C.eventTicks(previous):len)/cap*usable/2):19;
