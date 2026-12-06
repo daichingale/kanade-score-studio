@@ -186,6 +186,11 @@ async function create(canvas){
   pose(t,activePlan);
   for(const [index,mode] of [[0,'wide'],[2,'focus']]){
    const [y,hh]=L[index];view(w,hh,mode);g.drawImage(renderer.domElement,0,y,w,hh);
+   for(const m of people){
+    if(mode==='focus'&&focus!=='all'&&m.section!==focus)continue;
+    const p=V(m.x,1.98,0).project(camera);if(Math.abs(p.x)>1||Math.abs(p.y)>1||p.z>1)continue;
+    text(m.id,(p.x+1)*w/2,y+(1-p.y)*hh/2,Math.max(10,Math.min(18,w/(people.length*3))),'#eff4f6','center');
+   }
    g.fillStyle='#0811169a';g.fillRect(0,y+hh-32,w,32);
    const label=index===0?'3D DRUMLINE · FULL ENSEMBLE':(sections.find(s=>s.key===focus)?.short||'ALL')+' FOCUS';
    text(label,12,y+hh-10,18);
