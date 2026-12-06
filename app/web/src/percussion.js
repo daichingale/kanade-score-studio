@@ -10,5 +10,11 @@
   ];
   const preset=name=>presets.find(p=>p.name===name)||null;
   function voice(name,pitch){const p=preset(name);if(!p)return null;const index=Math.max(0,p.pads.findIndex(([step,label,icon,octave])=>step===pitch.step&&(octave===undefined||octave===pitch.octave)));return {kind:p.kind,index,label:p.pads[index][1]};}
-  return {presets,preset,voice};
+  const kitColors=['#d4ac22','#85858f','#d65c9d','#3181db','#34a958','#8059d8','#d84040','#ed8429'];
+  const colors=['#df4646','#ef942c','#4ea76a','#4289dd','#8861d8'];
+  function rows(name){const p=preset(name);return p?p.pads.map(([step,label,icon,octave=4],i)=>[step,octave,label,(p.kind==='kit'?kitColors:colors)[i%(p.kind==='kit'?kitColors:colors).length]]):[['C',4,'打面','#4186d8']];}
+  function color(name,pitch){return rows(name).find(r=>r[0]===pitch.step&&r[1]===pitch.octave&&pitch.alter===0)?.[3]||null;}
+  function sticking(event){return event.pitches?.some(p=>p.sticking)?event.pitches.map(p=>p.sticking||'–').join('+'):'';}
+  function cross(name,pitch){const v=voice(name,pitch);return !!v&&(v.kind==='kit'&&v.index<3||v.kind==='cymbal');}
+  return {presets,preset,voice,rows,color,sticking,cross};
 });
