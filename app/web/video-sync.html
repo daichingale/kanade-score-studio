@@ -34,6 +34,9 @@
     .preview { background: #090f19; border-radius: 8px; overflow: hidden; }
     canvas { width: 100%; height: auto; aspect-ratio: 16 / 9; display: block; }
     #seek { flex: 1; min-width: 100px; height: 32px; accent-color: var(--accent); }
+    .position-tools { padding: 0; border: 0; background: none; }
+    .position-tools label { display: flex; align-items: center; gap: 6px; font-size: 13px; }
+    #exact-time { width: 92px; }
     #part, #bar, #beat { min-width: 0; max-width: 100%; }
     #beat { width: 75px; }
     .settings { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
@@ -80,6 +83,19 @@
         <input id="seek" type="range" min="0" max="0" step="0.01" value="0" disabled aria-label="動画の再生位置">
         <output id="time" for="seek">0:00.00 / 0:00.00</output>
       </div>
+      <fieldset id="position-tools" class="position-tools" disabled aria-label="再生位置の微調整">
+        <div class="row">
+          <button type="button" id="nudge-back" aria-label="0.05秒戻す">−0.05秒</button>
+          <button type="button" id="nudge-forward" aria-label="0.05秒進める">＋0.05秒</button>
+          <label>再生速度 <select id="playback-speed">
+            <option value="0.5">0.5×</option><option value="0.75">0.75×</option><option value="1" selected>1×</option><option value="1.25">1.25×</option>
+          </select></label>
+        </div>
+        <div class="row">
+          <label>動画時刻（秒） <input id="exact-time" type="number" min="0" step="0.01" inputmode="decimal" placeholder="0.00"></label>
+          <button type="button" id="go-time">指定時刻へ</button>
+        </div>
+      </fieldset>
       <p id="status" class="muted" role="status"></p>
     </section>
     <aside>
@@ -92,6 +108,7 @@
             <label>小節 <select id="bar"></select></label>
             <label>拍 <input id="beat" type="number" min="1" step="any" value="1" inputmode="decimal"></label>
           </div>
+          <button type="button" id="go-score">この小節・拍へ移動</button>
           <button type="button" class="primary" id="add-anchor">同期点を登録・更新</button>
           <button type="button" id="auto">音声から同期点を提案</button>
         </fieldset>

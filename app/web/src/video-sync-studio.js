@@ -191,7 +191,9 @@
   function syncUI() {
     const usable = readyVideo() && !!strip && !recording;
     $('play').disabled = $('seek').disabled = !readyVideo() || !!recording;
+    $('position-tools').disabled = $('play').disabled;
     $('anchor-form').disabled = !usable;
+    $('beat').disabled = $('bar').value === 'end';
     $('auto').disabled = analysing || !usable;
     $('export').disabled = !usable || !formats.length || !preview.captureStream || !window.AudioContext;
     $('video-file').disabled = $('score-file').disabled = !!recording;
@@ -228,7 +230,7 @@
     expectedVideo = videoInfo;
     $('part').replaceChildren(...parts.map((part, i) => new Option(part.instrument || `パート ${i + 1}`, i)));
     $('part').selectedIndex = Math.min(parts.length - 1, Math.max(0, Number.isInteger(index) ? index : 0));
-    $('bar').replaceChildren(...parts[0].measures.map((_, i) => new Option(String(i + 1), i)));
+    $('bar').replaceChildren(...parts[0].measures.map((_, i) => new Option(String(i + 1), i)), new Option('曲末', 'end'));
     if (settings.placement === 'top' || settings.placement === 'bottom') $('placement').value = settings.placement;
     if ([0.2, 0.27, 0.34].includes(settings.size)) $('size').value = settings.size.toFixed(2);
     setAnchors(pointsInRange);
@@ -237,6 +239,26 @@
 
   function beatLength(mi) {
     return C.WHOLE / C.timeAt(parts[0], mi).den;
+  }
+
+  function targetTick() {
+    if ($('bar').value === 'end') return clock.offsets.at(-1);
+    const mi = Number($('bar').value);
+    const tick = Math.round(($('beat').valueAsNumber - 1) * beatLength(mi) * 1e6) / 1e6;
+    if (!Number.isFinite(tick) || tick < 0 || tick >= clock.offsets[mi + 1] - clock.offsets[mi]) {
+      throw Error('拍は選んだ小節の範囲内で指定してください。');
+    }
+    return clock.offsets[mi] + tick;
+  }
+
+  function seek(time, pause = true) {
+    if (!readyVideo() || recording) return;
+    if (!Number.isFinite(time)) throw Error('動画時刻を秒で入力してください。');
+    if (pause) video.pause();
+    const target = Math.max(0, Math.min(video.duration, time));
+    video.currentTime = target;
+    $('exact-time').value = target.toFixed(2);
+    requestPaint();
   }
 
   function setAnchors(points) {
@@ -253,12 +275,10 @@
       jump.dataset.videoTime = point.video;
       jump.textContent = `${label} ／ ${timeLabel(point.video)}`;
       jump.onclick = () => {
-        if (readyVideo()) video.currentTime = point.video;
-        if (!end) {
-          $('bar').value = mi;
-          $('beat').value = String(1 + tick / beatLength(mi));
-        }
-        requestPaint();
+        seek(point.video);
+        $('bar').value = end ? 'end' : String(mi);
+        if (!end) $('beat').value = String(1 + tick / beatLength(mi));
+        syncUI();
       };
       const remove = document.createElement('button');
       remove.type = 'button';
@@ -456,6 +476,8 @@
   });
   video.addEventListener('loadedmetadata', () => {
     $('seek').max = video.duration;
+    $('exact-time').max = video.duration;
+    $('exact-time').value = '0.00';
     if (anchors.some(point => point.video > video.duration + 0.001)) {
       status('動画の範囲外に同期点があります。対応する動画を指定するか、同期点を調整してください。', true);
     } else if (expectedVideo?.size && videoFile.size !== expectedVideo.size) {
@@ -473,17 +495,19 @@
     video.addEventListener(event, () => { syncUI(); requestPaint(); });
   }
   $('play').onclick = run(() => video.paused ? video.play() : video.pause());
-  $('seek').oninput = () => { video.currentTime = Number($('seek').value); requestPaint(); };
+  $('seek').oninput = () => seek(Number($('seek').value), false);
+  $('nudge-back').onclick = () => seek(video.currentTime - 0.05);
+  $('nudge-forward').onclick = () => seek(video.currentTime + 0.05);
+  $('go-time').onclick = run(() => seek($('exact-time').valueAsNumber));
+  $('exact-time').onkeydown = event => { if (event.key === 'Enter') $('go-time').click(); };
+  $('playback-speed').onchange = () => { video.playbackRate = Number($('playback-speed').value); };
   $('part').onchange = choosePart;
+  $('bar').onchange = syncUI;
+  $('go-score').onclick = run(() => seek((proposal?.map || mapper).videoAt(targetTick())));
   $('placement').onchange = $('size').onchange = requestPaint;
   $('add-anchor').onclick = run(() => {
     video.pause();
-    const mi = Number($('bar').value), beat = $('beat').valueAsNumber;
-    const tick = Math.round((beat - 1) * beatLength(mi) * 1e6) / 1e6;
-    if (!Number.isFinite(tick) || tick < 0 || tick >= clock.offsets[mi + 1] - clock.offsets[mi]) {
-      throw Error('拍は選んだ小節の範囲内で指定してください。');
-    }
-    const absolute = clock.offsets[mi] + tick;
+    const absolute = targetTick();
     const next = anchors.filter(p => Math.abs(p.tick - absolute) >= 0.000001);
     next.push({tick: absolute, video: video.currentTime});
     setAnchors(S.validateAnchors(next, clock.offsets.at(-1)));
