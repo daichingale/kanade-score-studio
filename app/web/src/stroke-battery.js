@@ -103,11 +103,11 @@ async function create(canvas){
   return {m,p,drums,arms};
  }
  function rebuild(){
-  for(const p of [...group.children])group.remove(p);
+  for(const p of [...group.children]){p.traverse(o=>{if(o.userData.glowMaterial)o.material.dispose();});group.remove(p);}
   people=members(parts,counts);models=people.map(makePerson);lastPlan=null;
  }
  function setParts(next,newCounts=counts){parts=next;counts={...counts,...newCounts};rebuild();staffCache.clear();staffImages.clear();plan=Play.region(Play.compile(parts));attacks=routeEvents(plan,people);ready=true;}
- function setFocus(f,s='focus'){focus=f;scoreFocus=s;staffCache.clear();staffImages.clear();}
+ function setFocus(f,s='focus'){focus=f;scoreFocus=s;}
  function pose(t,activePlan=plan){
   if(lastPlan!==activePlan){attacks=routeEvents(activePlan,people);lastPlan=activePlan;}
   for(const model of models){
@@ -116,7 +116,7 @@ async function create(canvas){
    const activeRows=hit.map(p=>rows.findIndex(r=>p.step===r[0]&&p.octave===r[1]));
    for(const [i,d] of drums.entries()){
     const on=m.section==='bass'?activeRows.includes(5-m.bass):m.section==='snare'?activeRows.length>0:m.section==='cymbal'?activeRows.length>0:activeRows.includes(i);
-    if(!d.glow){d.head.material=d.head.material.clone();d.glow=true;}d.head.material.emissive.setHex(on?0xe7c479:0);d.head.material.emissiveIntensity=on?.85:0;
+    if(!d.glow){d.head.material=d.head.material.clone();d.head.userData.glowMaterial=true;d.glow=true;}d.head.material.emissive.setHex(on?0xe7c479:0);d.head.material.emissiveIntensity=on?.85:0;
    }
    for(const h of ['R','L']){
     const o=arms[h],sign=h==='R'?-1:1,state=root.StrokeMotion.hand(a[h],t,0),row=Math.max(0,Math.min(drums.length-1,Math.round(state.x||0)));
@@ -143,7 +143,7 @@ async function create(canvas){
   renderer.render(scene,camera);
  }
  function text(str,x,y,size=18,c='#f4f6f8',align='left'){g.fillStyle=c;g.font='700 '+size+'px system-ui,sans-serif';g.textAlign=align;g.fillText(str,x,y);}
- function staffPart(){return parts.find(p=>sections.find(s=>s.key===focus)?.name===C.soundName(p))||parts[0];}
+ function staffPart(){return parts.find(p=>(focus==='all'?scoreFocus:sections.find(s=>s.key===focus)?.name)===C.soundName(p))||parts[0];}
  function staffImage(part,measure){
   const key=part.id+':'+measure;if(staffCache.has(key))return staffCache.get(key);
   const svg=R.render(part,null,R.MOBILE,Math.min(measure,part.measures.length-1),'battery-'+part.id+'-'+measure);
@@ -151,16 +151,19 @@ async function create(canvas){
   const promise=new Promise((resolve,reject)=>{img.onload=()=>{URL.revokeObjectURL(url);staffImages.set(key,img);resolve(img);};img.onerror=()=>{URL.revokeObjectURL(url);reject(Error('楽譜の画像化に失敗'));};img.src=url;});
   staffCache.set(key,promise);promise.catch(()=>{});return promise;
  }
- async function prepareStaff(){await Promise.all(parts.flatMap(p=>p.measures.map((_,i)=>staffImage(p,i))));}
+ async function prepareStaff(){const p=staffPart();if(p)await Promise.all(p.measures.map((_,i)=>staffImage(p,i)));}
+ async function prepareCurrent(mi){const p=staffPart(),first=Math.floor(mi/2)*2;if(p)await Promise.all([first,first+1].filter(i=>i<p.measures.length).map(i=>staffImage(p,i)));}
  function drawStaff(y,h,measure,tick){
   const w=canvas.width;g.fillStyle='#ffffff';g.fillRect(0,y,w,h);
   const part=staffPart();if(!part)return;
-  const k=part.id+':'+measure,im=staffImages.get(k);if(!im)staffImage(part,measure).catch(()=>{});
-  text(sections.find(s=>s.name===C.soundName(part))?.short||'SCORE',12,y+22,16,'#29303b');
-  if(im){const ratio=Math.min((w-28)/im.width,(h-12)/im.height);const dw=im.width*ratio,dh=im.height*ratio;g.drawImage(im,(w-dw)/2,y+(h-dh)/2,dw,dh);}
-  else text('楽譜を準備中',w/2,y+h*.55,15,'#586775','center');
-  const progress=Math.max(0,Math.min(1,tick/C.barTicks(part,Math.min(measure,part.measures.length-1))));
-  g.fillStyle='#dd534b';g.fillRect(w*.13+progress*w*.80,y+5,2,h-10);
+  const first=Math.floor(measure/2)*2,indices=[first,first+1].filter(i=>i<part.measures.length),bw=w/indices.length;
+  for(const [j,k] of indices.entries()){
+   const key=part.id+':'+k,im=staffImages.get(key);if(!im)staffImage(part,k).catch(()=>{});
+   text(sections.find(s=>s.name===C.soundName(part))?.short+'  '+(k+1),j*bw+10,y+18,13,'#29303b');
+   if(im){const ratio=Math.min((bw-8)/im.width,(h-20)/im.height),dw=im.width*ratio,dh=im.height*ratio;g.drawImage(im,j*bw+(bw-dw)/2,y+19+(h-20-dh)/2,dw,dh);}
+   else text('楽譜を準備中',j*bw+bw/2,y+h*.55,15,'#586775','center');
+   if(k===measure){const progress=Math.max(0,Math.min(1,tick/C.barTicks(part,k)));g.fillStyle='#dd534b';g.fillRect(j*bw+bw*.13+progress*bw*.80,y+20,2,h-25);}
+  }
  }
  function top(y,h,t,activePlan){
   const w=canvas.width,center=w/2,span=Math.max(4,(people.at(-1)?.x??2)-(people[0]?.x??-2)+2),scale=Math.min((w-40)/span,h/3.5);
@@ -191,7 +194,7 @@ async function create(canvas){
  }
  function progress(position,measure=0){if(!ready)return;const active=position?.attackPlan||plan;draw(position?.attackElapsed??-1,active,position?.measure??measure,position?.tick??0);}
  function dispose(){disposed=true;renderer.dispose();for(const m of mats.values())m.dispose();for(const d of geo.values())d.dispose();staffImages.clear();staffCache.clear();}
- return {setParts,setFocus,prepareStaff,draw,progress,dispose,get plan(){return plan;}};
+ return {setParts,setFocus,prepareStaff,prepareCurrent,draw,progress,dispose,get plan(){return plan;}};
 }
 root.StrokeBattery={sections,members,routeEvents,layout,create};
 })(globalThis);
