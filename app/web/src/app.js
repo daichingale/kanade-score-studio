@@ -1931,6 +1931,7 @@
   function drumProgress(position){
     drumPlaying=position;
     if(!drumGridPanel||drumGridPanel.hidden)return;
+    if(!position&&Number(drumGridPanel.dataset.measure)!==caret.mi){renderDrumGrid();return;}
     if(position&&Number(drumGridPanel.dataset.measure)!==position.measure&&score.measures[position.measure])renderDrumGrid();
     const tick=position?.tick,slots=drumGridSlots(C.barTicks(canonicalPart(),Number(drumGridPanel.dataset.measure)||0));
     const active=position?slots.find(s=>s.tick<=tick&&tick<s.end):null;
@@ -2106,7 +2107,7 @@
     const undoDrum=btn('↶ 戻す',()=>attempt(undoAction)),redoDrum=btn('↷ やり直す',()=>attempt(redoAction));
     undoDrum.disabled=$('undoBtn').disabled;redoDrum.disabled=$('redoBtn').disabled;
     const playDrum=btn(transport?.isLoop()?'■ 停止':'▶ ループ',()=>{if(transport.isLoop())transport.stop();else transport.loopMeasures(mi,mi,null,'part');renderDrumGrid();});
-    quick.append(playDrum,undoDrum,redoDrum,btn('＋小節',()=>attempt(()=>{const added=C.addMeasure(score);commit(added,'小節追加',null,added.measures.length-1);})),btn(drumGridZoom==='large'?'全体表示':'拡大表示',()=>{drumGridZoom=drumGridZoom==='large'?'fit':'large';renderDrumGrid();}));
+    quick.append(playDrum,undoDrum,redoDrum,btn('＋小節',()=>attempt(()=>{const added=C.addMeasure(score);commit(added,'小節追加',null,added.measures.length-1);})),btn(drumGridZoom==='large'?'コンパクト':'拡大表示',()=>{drumGridZoom=drumGridZoom==='large'?'fit':'large';renderDrumGrid();}));
     const scroll=make('div');scroll.className='drum-grid-scroll';scroll.tabIndex=0;scroll.setAttribute('aria-label','リズムグリッド（左右にスクロールできます）');
     const table=make('div');table.className='drum-grid-table';table.dataset.zoom=drumGridZoom;table.style.setProperty('--drum-columns',String(count));
     const corner=make('span','打面');corner.className='drum-grid-label drum-grid-corner';table.append(corner);
