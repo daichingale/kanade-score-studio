@@ -101,6 +101,7 @@
       const headColor=clef==='percussion'&&settings.drumColors!==false&&!selected?percussion?.color(name,p)||color:color;
       const cross=settings.notehead==='cross'||clef==='percussion'&&percussion?.cross(name,p);
       result+=musicGlyph(cross?0xe0a9:e.den===1?0xe0a2:e.den===2?0xe0a3:0xe0a4,x,y,headColor,'notehead',true);
+      if(e.articulations?.includes('drum-ghost'))result+=`<text x="${x-11}" y="${y+5}" text-anchor="middle" font-size="15" fill="${headColor}">(</text><text x="${x+11}" y="${y+5}" text-anchor="middle" font-size="15" fill="${headColor}">)</text>`;
     });
     if(e.den>=2) {
       const root=down?Math.min(...ys):Math.max(...ys);
@@ -117,6 +118,7 @@
     let markY=down?Math.min(top-9,...ys.map(y=>y-15)):Math.max(top+57,...ys.map(y=>y+15));
     let above=Math.min(top-12,...ys.map(y=>y-54));
     for(const name of e.articulations||[]){
+      if(name==='drum-ghost')continue;
       const mark=C.Symbols.notes[name],glyph=mark.glyph;
       const articulation=mark.kind==='articulations'&&!['breath-mark','caesura'].includes(name);
       const tremolo=mark.xml.startsWith('tremolo:');
@@ -921,7 +923,7 @@
   }
   function updateScore(host,previous,next,selection,layout) {
     if(!host.querySelector('svg')||previous.measures.length!==next.measures.length)return false;
-    for(const key of ['schema','id','title','composer','instrument','clef','staffLines','notehead','key','tempo','time'])
+    for(const key of ['schema','id','title','composer','instrument','clef','staffLines','notehead','drumColors','key','tempo','time'])
       if(JSON.stringify(previous[key])!==JSON.stringify(next[key]))return false;
     if(previous.measures.some((m,i)=>m.id!==next.measures[i].id))return false;
     const cached=patchStates.get(host);
