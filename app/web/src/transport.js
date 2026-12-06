@@ -265,7 +265,7 @@
     };
     refresh();
     return {toggle,toggleLoop,open,stop,playing,edit,refresh,exportMix:()=>C.copy(sound.mix),isLoop:()=>!!request?.loop,
-      loopMeasures:(first,lastMeasure,practice=null)=>{last=null;const next={...newRequest({loop:true,measures:[first,lastMeasure]}),scope:'part'};if(practice){next.practice=practice;next.practiceRate=practice.start;next.practicePass=0;}launch(next);},
+      loopMeasures:(first,lastMeasure,practice=null,scope=null)=>{last=null;const next=newRequest({loop:true,measures:[first,lastMeasure]});if(scope)next.scope=scope;if(practice){next.practice=practice;next.practiceRate=practice.start;next.practicePass=0;}launch(next);},
       playAt:(mi,tick,part)=>{last=null;launch({...newRequest(),from:{mi,tick},part});}
     };
   }
