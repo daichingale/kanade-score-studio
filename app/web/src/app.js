@@ -1895,7 +1895,7 @@
       if(drumTool==='stick')pitches=old.pitches.map(p=>drumPitchMatches(p,row)?{...p,sticking:pitch.sticking}:p);
       else if(drumTool==='hit')pitches=exists?old.pitches.filter(p=>!drumPitchMatches(p,row)):C.normalizeChord([...old.pitches,pitch]);
       const rest={...C.makeRest(old.den,old.dots),id:old.id,...(old.tuplet?{tuplet:old.tuplet}:{})};
-      const updated=pitches.length?drumTool==='tech'||!exists?drumWithTechnique({...old,pitches}):{...old,pitches}:rest;
+      const updated=pitches.length?(drumTool==='tech'||!exists&&drumTechnique!=='normal'?drumWithTechnique({...old,pitches}):{...old,pitches}):rest;
       const next=C.changeEvent(score,old.id,()=>updated);
       commit(next,'ドラムグリッド',pitches.length?old.id:null,mi,{mi,index:span.index});return;
     }
@@ -2006,7 +2006,7 @@
           const y=486+i*h;text(row[2],28,y+h*.65,12,row[3]);
           slots.forEach((slot,j)=>{
             const event=map.get(slot.tick),hit=event?.type==='note'&&event.pitches.find(p=>drumPitchMatches(p,row));
-            round(24+labelWidth+j*w+1,y,w-2,h-3,3,hit?row[3]:'#2b303a');
+            round(24+labelWidth+j*w+1,y,Math.max(.5,w-2),h-3,3,hit?row[3]:'#2b303a');
             if(hit&&w>13)text(hit.sticking||'•',24+labelWidth+(j+.5)*w,y+h*.67,Math.min(16,w-3),'#fff','center');
           });
         });
