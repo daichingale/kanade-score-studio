@@ -311,7 +311,7 @@
             cycle={plan:next,origin:origin+plan.duration,index:0,skip:0,pass:cycle.pass+1};cycles.push(cycle);
           }
           const audible=cycles.findLast(item=>item.origin<=now)||cycles[0];
-          options.onProgress?.({...P.position(audible.plan,now-audible.origin),pass:audible.pass});
+          options.onProgress?.({...P.position(audible.plan,now-audible.origin),pass:audible.pass,attackPlan:audible.plan,attackElapsed:now-audible.origin});
           if(!options.loop&&now>=cycle.origin+cycle.plan.duration+.035){this.stop();return;}
           this.timer=setTimeout(schedule,25);
         };
