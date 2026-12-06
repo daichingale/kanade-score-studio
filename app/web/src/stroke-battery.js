@@ -120,8 +120,7 @@ async function create(canvas){
    const moving=t>=0&&movement!=='off';p.position.z=moving&&(movement==='glide'||movement==='high')?2*Math.sin(beat*Math.PI/16):0;m.z=p.position.z;
    for(const h of ['R','L']){const l=legs[h],step=moving?gait(beat/2,h,movement):{z:0,y:0,pitch:0},ankle=V(l.hip.x,.09+step.y,step.z),knee=l.hip.clone().lerp(ankle,.5).add(V(0,0,.065+step.y*.5));link(l.thigh,l.hip,knee);link(l.shin,knee,ankle);l.knee.position.copy(knee);l.shoe.position.copy(ankle).add(V(0,-.02,.07));l.sole.position.copy(ankle).add(V(0,-.07,.07));l.shoe.rotation.x=step.pitch;l.sole.rotation.x=step.pitch;}
    for(const [i,d] of drums.entries()){
-    const on=m.section==='bass'?activeRows.includes(5-m.bass):m.section==='snare'?activeRows.length>0:m.section==='cymbal'?activeRows.length>0:activeRows.includes(i);
-    if(!d.glow){d.head.material=d.head.material.clone();d.head.userData.glowMaterial=true;d.glow=true;}d.head.material.emissive.setHex(on?0xe7c479:0);d.head.material.emissiveIntensity=on?.85:0;
+    const on=m.section==='bass'?activeRows.includes(5-m.bass):m.section==='snare'?activeRows.length>0:m.section==='cymbal'?activeRows.length>0:activeRows.includes(i);if(d.lastOn!==on){d.lastOn=on;for(const head of [d.head,d.rear].filter(Boolean)){if(!head.userData.glowMaterial){head.material=head.material.clone();head.userData.glowMaterial=true;}head.material.emissive.setHex(on?0xe7c479:0);head.material.emissiveIntensity=on?.85:0;}}
    }
    for(const h of ['R','L']){
     const o=arms[h],sign=h==='R'?-1:1,state=root.StrokeMotion.hand(a[h],t,0),row=Math.max(0,Math.min(drums.length-1,Math.round(state.x||0)));
@@ -144,8 +143,7 @@ async function create(canvas){
   if(mode==='wide')camera.position.set(center+distance*.25,Math.max(3.5,distance*.30),distance);
   else camera.position.set(center+distance*.20,1.6+distance*.055,distance);
   camera.lookAt(center,1.0,0);camera.updateProjectionMatrix();
-  const rw=Math.max(1,Math.round(w*scale3d)),rh=Math.max(1,Math.round(h*scale3d));if(lastWidth!==rw||lastHeight!==rh){renderer.setSize(rw,rh,false);lastWidth=rw;lastHeight=rh;}
-  renderer.render(scene,camera);
+  const rw=Math.max(1,Math.round(w*scale3d)),rh=Math.max(1,Math.round(h*scale3d)),bufferH=Math.max(rh,Math.round(canvas.height*.415*scale3d)+2);if(lastWidth!==rw||lastHeight!==bufferH){renderer.setSize(rw,bufferH,false);lastWidth=rw;lastHeight=bufferH;}renderer.setViewport(0,bufferH-rh,rw,rh);renderer.setScissor(0,bufferH-rh,rw,rh);renderer.setScissorTest(true);renderer.render(scene,camera);return [rw,rh];
  }
  function text(str,x,y,size=18,c='#f4f6f8',align='left'){g.fillStyle=c;g.font='700 '+size+'px system-ui,sans-serif';g.textAlign=align;g.fillText(str,x,y);}
  function staffPart(){return parts.find(p=>(focus==='all'?scoreFocus:sections.find(s=>s.key===focus)?.name)===C.soundName(p))||parts[0];}
@@ -171,7 +169,7 @@ async function create(canvas){
   }
  }
  function top(y,h,t,activePlan){
-  const w=canvas.width,center=w/2,span=Math.max(4,(people.at(-1)?.x??2)-(people[0]?.x??-2)+2),scale=Math.min((w-40)/span,h/3.5);
+  const w=canvas.width,center=w/2,span=Math.max(4,(people.at(-1)?.x??2)-(people[0]?.x??-2)+2),scale=Math.min((w-40)/span,h/6);
   g.fillStyle='#203b45';g.fillRect(0,y,w,h);g.strokeStyle='#69848b';g.lineWidth=1;
   for(let x=-Math.ceil(span);x<=span;x++){const a=center+x*scale;g.globalAlpha=x%5===0?.75:.23;g.beginPath();g.moveTo(a,y);g.lineTo(a,y+h);g.stroke();}g.globalAlpha=1;
   g.beginPath();g.moveTo(0,y+h*.52);g.lineTo(w,y+h*.52);g.stroke();
@@ -190,7 +188,7 @@ async function create(canvas){
   const w=canvas.width,h=canvas.height,L=layout(h),pos=Play.position(activePlan,Math.max(0,t));measure=measure??pos.measure;tick=tick??pos.tick;
   pose(t,activePlan);
   for(const [index,mode] of [[0,'wide'],[2,'focus']]){
-   const [y,hh]=L[index];view(w,hh,mode);g.drawImage(renderer.domElement,0,y,w,hh);
+   const [y,hh]=L[index];const [rw,rh]=view(w,hh,mode);g.drawImage(renderer.domElement,0,0,rw,rh,0,y,w,hh);
    for(const m of people){
     if(mode==='focus'&&focus!=='all'&&m.section!==focus)continue;
     const p=V(m.x,1.98,m.z||0).project(camera);if(Math.abs(p.x)>1||Math.abs(p.y)>1||p.z>1)continue;
@@ -202,7 +200,7 @@ async function create(canvas){
   }
   drawStaff(...L[1],measure,tick);top(...L[3],t,activePlan);
  }
- function progress(position,measure=0){if(!ready)return;const active=position?.attackPlan||plan;draw(position?.attackElapsed??-1,active,position?.measure??measure,position?.tick??0);}
+ function progress(position,measure=0){if(!ready)return;const now=performance.now();if(position&&now-lastFrameMs<(quality==='low'?50:quality==='auto'&&scale3d<.8?32:24))return;lastFrameMs=now;const active=position?.attackPlan||plan;draw(position?.attackElapsed??-1,active,position?.measure??measure,position?.tick??0);}
  function dispose(){disposed=true;renderer.dispose();for(const m of mats.values())m.dispose();for(const d of geo.values())d.dispose();staffImages.clear();staffCache.clear();}
  return {setParts,setFocus,setMotion,prepareStaff,prepareCurrent,draw,progress,dispose,get plan(){return plan;}};
 }
