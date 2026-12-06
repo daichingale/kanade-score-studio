@@ -1,0 +1,59 @@
+const assert = require('node:assert/strict');
+const test = require('node:test');
+const C = require('../src/core.js');
+const S = require('../src/video-sync.js');
+const R = require('../src/renderer.js');
+
+test('tempo changes and fractional beats survive round trips', () => {
+  const score = C.createScore();
+  score.tempo = 120;
+  score.measures = [
+    {...score.measures[0]},
+    {...score.measures[0], tempo: 60, time: {num: 3, den: 4}},
+  ];
+  const clock = S.clock(score);
+  assert.deepEqual(clock.offsets, [0, C.TPQ * 4, C.TPQ * 7]);
+  assert.equal(clock.duration, 5);
+  assert.equal(clock.seconds(C.TPQ * 5.5), 3.5);
+  const map = S.mapping(clock, [
+    {tick: 0, video: 1}, {tick: C.TPQ * 4, video: 4}, {tick: C.TPQ * 7, video: 6},
+  ]);
+  assert.equal(map.videoAt(C.TPQ * 5.5), 5);
+  assert.equal(map.tickAt(5), C.TPQ * 5.5);
+  assert.ok(map.tickAt(0) < 0);
+  assert.equal(S.mapping(clock, [{tick: C.TPQ * 4, video: 6}]).videoAt(0), 4);
+});
+
+test('anchors accept sorting and reject crossing, duplicate, and out-of-range points', () => {
+  const first = {tick: 0, video: 2}, last = {tick: 300, video: 4};
+  assert.deepEqual(S.validateAnchors([last, first], 300, 4), [first, last]);
+  assert.throws(() => S.validateAnchors([first, last], 300, 3.8), /範囲/);
+  assert.throws(() => S.validateAnchors([first, {...last, video: 1}], 300), /順序/);
+  assert.throws(() => S.validateAnchors([first, {...last, tick: 0}], 300), /順序/);
+});
+
+test('auto sync finds an offset and tempo scale from a non-repeating rhythm', () => {
+  let score = C.createScore();
+  score = C.addMeasure(C.addMeasure(score));
+  score.tempo = 120;
+  const clock = S.clock(score);
+  const attacks = [0, 1, 2.75, 4.5, 5, 7.25, 10.5].map(beat => C.TPQ * beat);
+  const rate = 100;
+  const duration = 9;
+  const edges = new Float32Array(duration * rate);
+  for (const tick of attacks) edges[Math.round((1.37 + clock.seconds(tick) * 1.11) * rate)] = 1;
+  const proposal = S.suggest(clock, attacks, {edges, rate}, duration);
+  assert.ok(proposal);
+  const map = S.mapping(clock, proposal);
+  assert.ok(Math.abs(map.videoAt(0) - 1.37) < 0.04);
+  assert.ok(Math.abs(map.videoAt(C.TPQ * 10.5) - (1.37 + 5.25 * 1.11)) < 0.06);
+  assert.equal(S.suggest(clock, attacks, {edges: new Float32Array(edges.length), rate}, duration), null);
+});
+
+test('the synchronized strip marks note onset without changing default SVG output', () => {
+  const score = C.createScore();
+  score.measures[0].events = [C.makeRest(4), C.makeNote({step: 'G', octave: 4, alter: 0}, 4)];
+  assert.doesNotMatch(R.render(score, null, R.MOBILE, 0), /data-sync-note/);
+  assert.match(R.render(score, null, {...R.MOBILE, syncStrip: true}, 0),
+    new RegExp(`data-sync-note="${C.TPQ}" data-end="${C.TPQ * 2}" data-x="`));
+});

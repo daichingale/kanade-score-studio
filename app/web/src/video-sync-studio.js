@@ -1,0 +1,514 @@
+(function() {
+  'use strict';
+  const C = window.KanadeCore, S = window.KanadeVideoSync, R = window.KanadeRenderer;
+  const $ = id => document.getElementById(id);
+  const video = $('video'), preview = $('preview');
+  const ctx = preview.getContext('2d', {alpha: false});
+  const layout = {...R.MOBILE, prefix: 190, syncStrip: true};
+  const accentStyle = '<style>g[data-sync-note] [fill]:not([fill="none"]) {fill:#c52e52!important} g[data-sync-note] [stroke]:not([stroke="none"]) {stroke:#c52e52!important}</style>';
+  const formats = [
+    ['video/mp4;codecs=avc1.420034,mp4a.40.2', 'MP4', 'mp4'],
+    ['video/mp4', 'MP4', 'mp4'],
+    ['video/webm;codecs=vp9,opus', 'WebM', 'webm'],
+    ['video/webm;codecs=vp8,opus', 'WebM', 'webm'],
+  ].filter(([mime]) => window.MediaRecorder?.isTypeSupported(mime))
+    .filter((entry, i, available) => available.findIndex(item => item[2] === entry[2]) === i);
+
+  let parts = [], clock, strip, mapper, anchors = [], proposal = null, videoFile, videoUrl;
+  let expectedVideo, recording, analysing = false, frame, scoreRead = 0;
+  const readyVideo = () => video.readyState >= 1 && Number.isFinite(video.duration) && video.duration > 0;
+  const status = (message, error = false) => {
+    $('status').textContent = message;
+    $('status').classList.toggle('error', error);
+  };
+
+  function imageFromSvg(markup) {
+    const url = URL.createObjectURL(new Blob([markup], {type: 'image/svg+xml;charset=utf-8'}));
+    const image = new Image();
+    return new Promise((resolve, reject) => {
+      image.onload = () => resolve(image);
+      image.onerror = () => reject(Error('楽譜の描画に失敗しました。'));
+      image.src = url;
+    }).finally(() => URL.revokeObjectURL(url));
+  }
+
+  function makeStrip(part) {
+    const style = {...layout, showGrand: C.isGrandStaff(part)};
+    const offsets = C.measureOffsets(part), bars = [];
+    const above = 76, height = style.showGrand ? 290 : 194;
+    for (let i = 0, left = 0; i < part.measures.length; i++) {
+      const geometry = R.measureGeometry(part, i, style);
+      const prefix = !i || C.keyAt(part, i) !== C.keyAt(part, i - 1) ||
+        !C.sameTime(C.timeAt(part, i), C.timeAt(part, i - 1)) ||
+        C.clefAt(part, i, 1) !== C.clefAt(part, i - 1, 1);
+      const crop = prefix ? style.staffX : geometry.x0;
+      const width = geometry.x1 - crop;
+      const bar = part.measures[i];
+      const voices = [bar.events, bar.voice2, bar.staff2, bar.staff2Voice];
+      let lastOnset = 0;
+      for (const voice of voices) {
+        let tick = 0;
+        for (const event of voice || []) {
+          if (event.type === 'note') lastOnset = Math.max(lastOnset, tick);
+          tick += C.eventTicks(event);
+        }
+      }
+      bars.push({left, width, crop, geometry, lastOnset});
+      left += width;
+    }
+
+    const cache = new Map();
+    function get(i) {
+      if (cache.has(i)) {
+        const entry = cache.get(i);
+        cache.delete(i);
+        cache.set(i, entry);
+        return entry;
+      }
+      if (cache.size >= 20) cache.delete(cache.keys().next().value);
+      const bar = bars[i], entry = {};
+      const markup = R.render(part, null, style, i, 'sync');
+      const svg = new DOMParser().parseFromString(markup, 'image/svg+xml').documentElement;
+      entry.notes = Array.from(svg.querySelectorAll('[data-sync-note]'), note => ({
+        tick: Number(note.dataset.syncNote), end: Number(note.dataset.end), x: Number(note.dataset.x),
+      }));
+      const {top} = bar.geometry;
+      svg.setAttribute('viewBox', `${bar.crop} ${top - above} ${bar.width} ${height}`);
+      svg.setAttribute('width', Math.ceil(bar.width * 2));
+      svg.setAttribute('height', height * 2);
+      svg.setAttribute('preserveAspectRatio', 'none');
+      const xml = new XMLSerializer().serializeToString(svg);
+      entry.ready = Promise.all([
+        imageFromSvg(xml),
+        entry.notes.length ? imageFromSvg(xml.replace('</svg>', accentStyle + '</svg>')) : null,
+      ]).then(([image, active]) => {
+        entry.image = image;
+        entry.active = active;
+        requestPaint();
+      }).catch(error => {
+        entry.error = error;
+        status(error.message, true);
+      });
+      cache.set(i, entry);
+      return entry;
+    }
+
+    function position(tick) {
+      const end = offsets.at(-1);
+      const clamped = Math.max(0, Math.min(tick, end - 0.000001));
+      const {mi, tick: local} = C.locateTick(offsets, clamped);
+      const {left, crop, geometry, lastOnset} = bars[mi];
+      const following = bars[mi + 1];
+      const origin = left - crop + geometry.notesStart;
+      let x = origin + local / geometry.cap * geometry.usable;
+      if (following && local > lastOnset) {
+        const nextOrigin = following.left - following.crop + following.geometry.notesStart;
+        const lastX = origin + lastOnset / geometry.cap * geometry.usable;
+        x = lastX + (nextOrigin - lastX) * (local - lastOnset) / (geometry.cap - lastOnset);
+      }
+      return {mi, local, active: tick >= 0 && tick < end, x};
+    }
+    function visible(pos, half) {
+      const first = Math.max(0, S.floorIndex(bars, pos.x - half, bar => bar.left));
+      let end = pos.mi + 1;
+      while (end < bars.length && bars[end].left < pos.x + half) end++;
+      return [first, end];
+    }
+
+    return {height, offsets, bars, get, position, visible};
+  }
+
+  function overlay(target, w, h, model, map, time, band, placement) {
+    const {height, bars, get, position, visible} = model;
+    const y = placement === 'top' ? 0 : h - band, scale = band / height;
+    const pos = position(map.tickAt(time));
+    const start = pos.x - w / 2 / scale;
+    const [first, end] = visible(pos, w / 2 / scale);
+    target.save();
+    target.beginPath();
+    target.rect(0, y, w, band);
+    target.clip();
+    target.fillStyle = '#fff';
+    target.fillRect(0, y, w, band);
+    for (let i = first; i < end; i++) {
+      const bar = bars[i], entry = get(i);
+      const x = (bar.left - start) * scale, width = bar.width * scale;
+      if (entry.image) target.drawImage(entry.image, x, y, width, band);
+      if (!entry.active || i !== pos.mi || !pos.active) continue;
+      const clips = new Set(entry.notes.filter(n => n.tick <= pos.local && pos.local < n.end).map(n => n.x));
+      target.save();
+      target.beginPath();
+      for (const onset of clips) target.rect(x + (onset - bar.crop - 20) * scale, y, 42 * scale, band);
+      target.clip();
+      target.drawImage(entry.active, x, y, width, band);
+      target.restore();
+    }
+    if (pos.active) {
+      target.fillStyle = '#df3558a0';
+      target.fillRect(w / 2 - Math.max(1, w / 1200), y, Math.max(2, w / 600), band);
+    }
+    target.restore();
+    if (end < bars.length) get(end);
+    if (first > 0) get(first - 1);
+    return [first, end];
+  }
+
+  function draw(target, media, model, map, options) {
+    const {width: w, height: h} = target.canvas;
+    const band = model ? Math.round(h * options.size) : 0, available = h - band;
+    target.fillStyle = '#090f19';
+    target.fillRect(0, 0, w, h);
+    if (media.readyState >= 2 && media.videoWidth > 0) {
+      const ratio = Math.min(w / media.videoWidth, available / media.videoHeight);
+      const mw = media.videoWidth * ratio, mh = media.videoHeight * ratio;
+      const top = model && options.placement === 'top' ? band : 0;
+      target.drawImage(media, (w - mw) / 2, top + (available - mh) / 2, mw, mh);
+    }
+    if (model) return overlay(target, w, h, model, map, media.currentTime, band, options.placement);
+  }
+
+  function options() {
+    return {size: Number($('size').value), placement: $('placement').value};
+  }
+
+  function requestPaint() {
+    if (frame) return;
+    frame = requestAnimationFrame(() => {
+      frame = 0;
+      draw(ctx, video, strip, proposal?.map || mapper, options());
+      $('seek').value = video.currentTime;
+      const time = `${timeLabel(video.currentTime)} / ${timeLabel(readyVideo() ? video.duration : 0)}`;
+      if ($('time').value !== time) $('time').value = time;
+      if (!video.paused && !video.ended) requestPaint();
+    });
+  }
+
+  function timeLabel(sec) {
+    const digits = Math.floor(sec * 100 + 0.00001);
+    return `${Math.floor(digits / 6000)}:${String(Math.floor(digits / 100) % 60).padStart(2, '0')}.${String(digits % 100).padStart(2, '0')}`;
+  }
+
+  function syncUI() {
+    const usable = readyVideo() && !!strip && !recording;
+    $('play').disabled = $('seek').disabled = !readyVideo() || !!recording;
+    $('anchor-form').disabled = !usable;
+    $('auto').disabled = analysing || !usable;
+    $('export').disabled = !usable || !formats.length || !preview.captureStream || !window.AudioContext;
+    $('video-file').disabled = $('score-file').disabled = !!recording;
+    $('part').disabled = !parts.length || !!recording;
+    $('save-session').disabled = !parts.length || !!recording;
+    $('proposal').hidden = !proposal || !!recording;
+    $('cancel-export').hidden = $('export-progress').hidden = !recording;
+    $('sources').textContent = [videoFile?.name || expectedVideo?.name && `再指定してください → ${expectedVideo.name}`,
+      parts[0]?.title].filter(Boolean).join('  /  ') || '動画と楽譜を開いてください。';
+    $('play').textContent = video.paused ? '再生' : '一時停止';
+    for (const button of $('anchors').querySelectorAll('button')) {
+      const time = button.dataset.videoTime;
+      button.disabled = !!recording || (time !== undefined && (!readyVideo() || Number(time) > video.duration));
+    }
+  }
+
+  function choosePart() {
+    strip = makeStrip(parts[Number($('part').value)]);
+    syncUI();
+    requestPaint();
+  }
+
+  function setParts(input, index = 0, points = [], settings = {}, videoInfo) {
+    if (!Array.isArray(input) || !input.length) throw Error('表示できる楽譜がありません。');
+    const nextParts = input.map(part => C.migrateDocument(part));
+    for (const part of nextParts) {
+      const error = C.validateScore(part)[0];
+      if (error) throw Error(error);
+    }
+    const nextClock = S.clock(nextParts[0]);
+    const pointsInRange = S.validateAnchors(points, nextClock.offsets.at(-1));
+    parts = nextParts;
+    clock = nextClock;
+    expectedVideo = videoInfo;
+    $('part').replaceChildren(...parts.map((part, i) => new Option(part.instrument || `パート ${i + 1}`, i)));
+    $('part').selectedIndex = Math.min(parts.length - 1, Math.max(0, Number.isInteger(index) ? index : 0));
+    $('bar').replaceChildren(...parts[0].measures.map((_, i) => new Option(String(i + 1), i)));
+    if (settings.placement === 'top' || settings.placement === 'bottom') $('placement').value = settings.placement;
+    if ([0.2, 0.27, 0.34].includes(settings.size)) $('size').value = settings.size.toFixed(2);
+    setAnchors(pointsInRange);
+    choosePart();
+  }
+
+  function beatLength(mi) {
+    return C.WHOLE / C.timeAt(parts[0], mi).den;
+  }
+
+  function setAnchors(points) {
+    anchors = points;
+    mapper = S.mapping(clock, anchors);
+    proposal = null;
+    const items = anchors.map((point, index) => {
+      const {mi, tick} = C.locateTick(clock.offsets, point.tick);
+      const end = mi >= clock.offsets.length - 1;
+      const label = end ? '曲末' : `${mi + 1}小節・${Number((1 + tick / beatLength(mi)).toFixed(3))}拍`;
+      const li = document.createElement('li');
+      const jump = document.createElement('button');
+      jump.type = 'button';
+      jump.dataset.videoTime = point.video;
+      jump.textContent = `${label} ／ ${timeLabel(point.video)}`;
+      jump.onclick = () => {
+        if (readyVideo()) video.currentTime = point.video;
+        if (!end) {
+          $('bar').value = mi;
+          $('beat').value = String(1 + tick / beatLength(mi));
+        }
+        requestPaint();
+      };
+      const remove = document.createElement('button');
+      remove.type = 'button';
+      remove.textContent = '削除';
+      remove.setAttribute('aria-label', `${label}の同期点を削除`);
+      remove.onclick = () => setAnchors(anchors.filter((_, i) => i !== index));
+      li.append(jump, remove);
+      return li;
+    });
+    $('anchors').replaceChildren(...items);
+    syncUI();
+    requestPaint();
+  }
+
+  async function readScore(file, version) {
+    const name = file.name.toLowerCase();
+    if (name.endsWith('.pdf')) throw Error('PDFはKanadeで楽譜認識してから「演奏動画同期」を開いてください。');
+    let data;
+    if (name.endsWith('.json')) data = JSON.parse(await file.text());
+    else if (/\.midi?$/.test(name)) data = window.KanadeMIDIImport.parse(await file.arrayBuffer()).score;
+    else if (name.endsWith('.mxl')) data = window.KanadeMusicXMLImport.parse(await window.KanadeMusicXMLContainer.unpack(await file.arrayBuffer())).score;
+    else if (/\.(?:xml|musicxml)$/.test(name)) data = window.KanadeMusicXMLImport.parse(await file.text()).score;
+    else throw Error('対応形式はKanade／Stroke LabのJSON、MusicXML、MIDIです。');
+    if (version !== scoreRead) return;
+    if (data.schema === S.sessionSchema) setParts(data.parts, data.partIndex, data.anchors, data.settings, data.video);
+    else setParts(C.scoreParts(data));
+    status('楽譜を読み込みました。');
+  }
+
+  function download(blob, name) {
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = name;
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 30000);
+  }
+
+  async function suggest() {
+    const audioFile = videoFile, reference = clock, scoreParts = parts;
+    const decoder = window.OfflineAudioContext;
+    if (!decoder) throw Error('このブラウザでは動画音声を解析できません。');
+    if (video.duration > 900 || audioFile.size > 240 * 1024 * 1024) throw Error('自動同期は15分・240 MBまでです。同期点は手動で登録できます。');
+    analysing = true;
+    syncUI();
+    status('演奏音と楽譜のアタックを比較しています…');
+    try {
+      const audio = await new decoder(1, 1, 16000).decodeAudioData(await audioFile.arrayBuffer()).catch(() => {
+        throw Error('動画の音声を解析できません。音声コーデックを確認するか、同期点を手動で登録してください。');
+      });
+      if (audioFile !== videoFile || reference !== clock || recording) return;
+      const compiled = window.KanadePlayback.compile(scoreParts);
+      const points = S.suggest(reference, compiled.events.map(event => event.start), S.audioEnvelope(audio), video.duration);
+      if (!points) throw Error('はっきりした一致を検出できませんでした。手動で同期点を登録してください。');
+      proposal = {points, map: S.mapping(reference, points)};
+      $('proposal-text').textContent = `曲頭の推定 ${timeLabel(points[0].video)}。プレビューしてから採用できます。`;
+      video.currentTime = points[0].video;
+      status('同期点候補を表示しています。採用すると現在の同期点が置き換わります。');
+      requestPaint();
+    } finally {
+      analysing = false;
+      syncUI();
+    }
+  }
+
+  function waitForMedia(media, signal) {
+    return new Promise((resolve, reject) => {
+      function finish(error) {
+        media.removeEventListener('loadeddata', loaded);
+        media.removeEventListener('error', failed);
+        signal.removeEventListener('abort', aborted);
+        clearTimeout(timeout);
+        if (error) reject(error); else resolve();
+      }
+      const loaded = () => finish();
+      const failed = () => finish(Error('書き出し用の動画を読み込めません。'));
+      const aborted = () => finish(signal.reason);
+      const timeout = setTimeout(failed, 12000);
+      media.addEventListener('loadeddata', loaded, {once: true});
+      media.addEventListener('error', failed, {once: true});
+      signal.addEventListener('abort', aborted, {once: true});
+      if (signal.aborted) aborted();
+      else if (media.readyState >= 2) loaded();
+    });
+  }
+
+  async function exportVideo() {
+    if (recording) return;
+    const selected = formats[Number($('format').value)];
+    if (!selected) throw Error('このブラウザで書き出せる動画形式がありません。');
+    const [mime, label, ext] = selected, fps = Number($('fps').value);
+    const map = proposal?.map || mapper, model = strip, settings = options();
+    const audio = new AudioContext(), resumeAudio = audio.resume();
+    const controller = recording = new AbortController(), {signal} = controller;
+    const sourceVideo = document.createElement('video');
+    sourceVideo.playsInline = true;
+    sourceVideo.preload = 'auto';
+    sourceVideo.src = videoUrl;
+    video.pause();
+    syncUI();
+    $('export-progress').value = 0;
+    status(`${label}を書き出し中です。完了までこのタブを表示してください。`);
+    let recorder, canvasStream, dst, raf = 0;
+    const hidden = () => {
+      if (document.hidden) controller.abort(Error('タブが非表示になったため書き出しを中止しました。'));
+    };
+    document.addEventListener('visibilitychange', hidden);
+    try {
+      await resumeAudio;
+      await waitForMedia(sourceVideo, signal);
+      const canvas = document.createElement('canvas');
+      canvas.height = Number($('resolution').value);
+      canvas.width = Math.round(canvas.height * 16 / 9);
+      const target = canvas.getContext('2d', {alpha: false});
+      const paint = () => draw(target, sourceVideo, model, map, settings);
+      const [first, end] = paint();
+      await Promise.all(model.bars.slice(first, end).map((_, i) => model.get(first + i).ready));
+      signal.throwIfAborted();
+      paint();
+      canvasStream = canvas.captureStream(fps);
+      dst = audio.createMediaStreamDestination();
+      audio.createMediaElementSource(sourceVideo).connect(dst);
+      const stream = new MediaStream([...canvasStream.getVideoTracks(), ...dst.stream.getAudioTracks()]);
+      recorder = new MediaRecorder(stream, {mimeType: mime, videoBitsPerSecond: canvas.height >= 2160 ? 22000000 : 11000000, audioBitsPerSecond: 192000});
+      const chunks = [];
+      await new Promise((resolve, reject) => {
+        const abort = () => reject(signal.reason);
+        function tick() {
+          paint();
+          $('export-progress').value = sourceVideo.currentTime / sourceVideo.duration;
+          raf = requestAnimationFrame(tick);
+        }
+        recorder.ondataavailable = event => { if (event.data.size) chunks.push(event.data); };
+        recorder.onstop = resolve;
+        recorder.onerror = event => reject(event.error || Error('録画中にエラーが発生しました。'));
+        sourceVideo.onended = () => { if (recorder.state !== 'inactive') recorder.stop(); };
+        sourceVideo.onerror = () => reject(Error('書き出し中に動画が停止しました。'));
+        signal.addEventListener('abort', abort, {once: true});
+        if (signal.aborted) abort();
+        else {
+          recorder.start(500);
+          sourceVideo.play().then(tick, reject);
+        }
+      });
+      signal.throwIfAborted();
+      const type = recorder.mimeType || mime;
+      const result = new Blob(chunks, {type});
+      if (!result.size) throw Error('動画を書き出せませんでした。解像度か形式を変更してください。');
+      download(result, parts[0].title.replace(/[\\/:*?"<>|]/g, '_') + '-演奏動画.' + ext);
+      status(`${label}を書き出しました。`);
+    } finally {
+      cancelAnimationFrame(raf);
+      document.removeEventListener('visibilitychange', hidden);
+      sourceVideo.onended = sourceVideo.onerror = null;
+      sourceVideo.pause();
+      sourceVideo.removeAttribute('src');
+      sourceVideo.load();
+      if (recorder && recorder.state !== 'inactive') recorder.stop();
+      canvasStream?.getTracks().forEach(track => track.stop());
+      dst?.stream.getTracks().forEach(track => track.stop());
+      await audio.close().catch(() => {});
+      recording = null;
+      syncUI();
+      requestPaint();
+    }
+  }
+
+  function run(action) {
+    return async () => {
+      try { await action(); }
+      catch (error) { status(error.message, error.name !== 'AbortError'); }
+    };
+  }
+
+  $('format').replaceChildren(...formats.map(([, label], i) => new Option(label, i)));
+  $('score-file').onchange = run(async () => {
+    const input = $('score-file'), file = input.files[0];
+    input.value = '';
+    if (file) await readScore(file, ++scoreRead);
+  });
+  $('video-file').onchange = run(() => {
+    const input = $('video-file'), file = input.files[0];
+    input.value = '';
+    if (!file) return;
+    video.pause();
+    if (videoUrl) URL.revokeObjectURL(videoUrl);
+    videoFile = file;
+    videoUrl = URL.createObjectURL(file);
+    proposal = null;
+    video.src = videoUrl;
+    syncUI();
+    status('動画を読み込んでいます…');
+  });
+  video.addEventListener('loadedmetadata', () => {
+    $('seek').max = video.duration;
+    if (anchors.some(point => point.video > video.duration + 0.001)) {
+      status('動画の範囲外に同期点があります。対応する動画を指定するか、同期点を調整してください。', true);
+    } else if (expectedVideo?.size && videoFile.size !== expectedVideo.size) {
+      status('保存時と異なる動画です。同期点を確認してください。', true);
+    } else status('動画を読み込みました。');
+    syncUI();
+    requestPaint();
+  });
+  video.addEventListener('error', () => {
+    syncUI();
+    requestPaint();
+    status('この動画を読み込めません。ブラウザで再生できるMP4またはWebMを選んでください。', true);
+  });
+  for (const event of ['loadeddata', 'seeked', 'play', 'pause', 'ended', 'emptied']) {
+    video.addEventListener(event, () => { syncUI(); requestPaint(); });
+  }
+  $('play').onclick = run(() => video.paused ? video.play() : video.pause());
+  $('seek').oninput = () => { video.currentTime = Number($('seek').value); requestPaint(); };
+  $('part').onchange = choosePart;
+  $('placement').onchange = $('size').onchange = requestPaint;
+  $('add-anchor').onclick = run(() => {
+    video.pause();
+    const mi = Number($('bar').value), beat = $('beat').valueAsNumber;
+    const tick = Math.round((beat - 1) * beatLength(mi) * 1e6) / 1e6;
+    if (!Number.isFinite(tick) || tick < 0 || tick >= clock.offsets[mi + 1] - clock.offsets[mi]) {
+      throw Error('拍は選んだ小節の範囲内で指定してください。');
+    }
+    const absolute = clock.offsets[mi] + tick;
+    const next = anchors.filter(p => Math.abs(p.tick - absolute) >= 0.000001);
+    next.push({tick: absolute, video: video.currentTime});
+    setAnchors(S.validateAnchors(next, clock.offsets.at(-1)));
+    status('同期点を登録しました。');
+  });
+  $('auto').onclick = run(suggest);
+  $('apply-proposal').onclick = () => { setAnchors(proposal.points); status('同期点候補を採用しました。'); };
+  $('discard-proposal').onclick = () => { proposal = null; syncUI(); requestPaint(); status('同期点候補を破棄しました。'); };
+  $('save-session').onclick = () => {
+    const info = videoFile ? {name: videoFile.name, size: videoFile.size} : expectedVideo;
+    const save = {schema: S.sessionSchema, parts, partIndex: Number($('part').value), anchors, settings: options(), video: info};
+    download(new Blob([JSON.stringify(save)], {type: 'application/json'}), '演奏動画.sync.json');
+    status('楽譜と同期設定を保存しました。次回は動画も開いてください。');
+  };
+  $('export').onclick = run(exportVideo);
+  $('cancel-export').onclick = () => recording?.abort(new DOMException('書き出しを中止しました。', 'AbortError'));
+  run(() => {
+    const transfer = sessionStorage.getItem(S.transferKey);
+    sessionStorage.removeItem(S.transferKey);
+    if (transfer) {
+      const {parts, partIndex} = JSON.parse(transfer);
+      setParts(parts, partIndex);
+      status('編集中の楽譜を読み込みました。演奏動画を開いてください。');
+    }
+  })();
+  syncUI();
+  requestPaint();
+})();
