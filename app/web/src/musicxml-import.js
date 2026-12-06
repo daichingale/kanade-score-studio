@@ -511,7 +511,7 @@
         });
         if(note.lyric)built[0].lyric=note.lyric;
         if(note.graces?.length)built[0].graces=note.graces.slice(0,4).map(grace=>C.normalPitch(grace));
-        if(note.head==='x'&&part.clef==='percussion'&&!kits.preset(C.soundName(part)))part.notehead='cross';
+        if(note.head==='x'&&part.clef==='percussion'&&!root.KanadePercussion?.preset(C.soundName(part)))part.notehead='cross';
         const articulations=[];
         for(const item of children(note.notations)){
           if(item.localName==='slur'){
