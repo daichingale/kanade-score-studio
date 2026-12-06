@@ -57,3 +57,11 @@ test('the synchronized strip marks note onset without changing default SVG outpu
   assert.match(R.render(score, null, {...R.MOBILE, syncStrip: true}, 0),
     new RegExp(`data-sync-note="${C.TPQ}" data-end="${C.TPQ * 2}" data-x="`));
 });
+
+test('playback and export ranges require ordered endpoints within the video', () => {
+  assert.deepEqual(S.clipRange({start: 0.3, end: 0.4}, 3), {start: 0.3, end: 0.4});
+  assert.equal(S.clipRange({start: 0, end: 0.05}, 3), null);
+  assert.equal(S.clipRange({start: 2, end: 1}, 3), null);
+  assert.equal(S.clipRange({start: 1, end: 3.1}, 3), null);
+  assert.equal(S.clipRange({start: 1}, 3), null);
+});

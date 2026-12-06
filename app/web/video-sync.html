@@ -96,6 +96,18 @@
           <button type="button" id="go-time">指定時刻へ</button>
         </div>
       </fieldset>
+      <fieldset id="range-tools" disabled>
+        <legend>確認する区間</legend>
+        <div class="row">
+          <button type="button" id="range-start">現在位置を開始に</button>
+          <button type="button" id="range-end">現在位置を終了に</button>
+          <button type="button" id="range-clear">解除</button>
+        </div>
+        <div class="row">
+          <output id="range-time" aria-live="polite"></output>
+          <label><input type="checkbox" id="range-loop"> 繰り返し再生</label>
+        </div>
+      </fieldset>
       <p id="status" class="muted" role="status"></p>
     </section>
     <aside>
@@ -130,6 +142,7 @@
           <label>形式 <select id="format"></select></label>
         </div>
         <button type="button" class="primary" id="export" disabled>演奏音付き動画を書き出す</button>
+        <button type="button" id="export-range" disabled>指定区間だけを書き出す</button>
         <button type="button" id="cancel-export" hidden>書き出しを中止</button>
         <progress id="export-progress" hidden aria-label="書き出しの進み具合" max="1" value="0"></progress>
       </section>
