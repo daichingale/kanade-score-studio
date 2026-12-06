@@ -80,7 +80,7 @@
           slot.index++;
           if(at<now-.025)continue;
           const start=Math.max(now+.003,at),level=engine.eventLevel(event,{soundingTracks:trackCount});
-          for(const pitch of event.pitches)engine.strike(pitch,start,event.duration,level,event.instrument,event.offset,event.part,event.curve,bus);
+          for(const pitch of event.pitches)engine.strike(pitch,start,event.duration,level*root.KanadePlayback.strokeLevel(pitch),event.instrument,event.offset,event.part,event.curve,bus);
         }
         if(!loop||slot.cycle+plan.duration>=horizon)break;
         slot.cycle+=plan.duration;slot.index=0;
