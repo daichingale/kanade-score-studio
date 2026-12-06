@@ -373,6 +373,10 @@ function wire(){
  $('save').onclick=()=>download(JSON.stringify({schema:'stroke-lab.project.v2',active:score.instrument,parts:batteryParts,counts:batteryCounts,drill:drillSets},null,2),'StrokeLab.json','application/json');
  $('open').onchange=()=>attempt(async()=>{const file=$('open').files[0];if(!file)return;const next=JSON.parse(await file.text());if(next.schema==='stroke-lab.project.v2'){const entries=Object.entries(next.parts||{});if(!entries.length||!next.parts[next.active]||entries.some(([name,p])=>!P.preset(name)||p.instrument!==name||p.clef!=='percussion'||C.validateScore(p).length))throw Error('プロジェクト形式が不正です');closeBattery();batteryParts=next.parts;batteryCounts={...batteryCounts,...next.counts};drillSets=cleanDrill(next.drill);drillIndex=0;score=next.parts[next.active];batteryParts=mergePart(score);undo=[];redo=[];mi=0;save();renderDrumGrid();showToast('編成を読み込みました');}else{if(next.clef!=='percussion'||!P.preset(C.soundName(next)))throw Error('対応する打楽器の楽譜を選んでください');commit(next,'読み込み完了',null,0);}patterns();$('open').value='';});
  $('xml').onclick=()=>attempt(()=>download(window.KanadeExport.musicXML(score),'StrokeLab.musicxml','application/xml'));
+ $('syncPerformance').onclick=()=>attempt(()=>{
+   const parts=marching(score.instrument)?getBatteryParts():[canonicalPart()];
+   window.KanadeVideoSync.open(parts,parts.findIndex(part=>part.instrument===score.instrument));
+ });
  $('midi').onclick=()=>attempt(()=>download(window.KanadeMIDIExport.encode([score]),'StrokeLab.mid','audio/midi'));
  $('wav').onclick=()=>attempt(async()=>{const engine=new window.KanadeAudio.Engine();const buffer=await engine.renderAudio([score],mix,m=>showToast(m));download(window.KanadeAudioExport.wave(buffer),'StrokeLab.wav','audio/wav');showToast('WAV出力完了');});
  $('print').onclick=()=>attempt(()=>{const host=$('printScore');host.innerHTML=R.render(score,null,R.PAGE,null,'print');window.print();});

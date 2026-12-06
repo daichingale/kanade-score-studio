@@ -409,7 +409,8 @@
             if(!e.space&&!fullRest&&(!g.voiceOnly||!implicit))out.push(restGlyph(x,restTop,e.den,e.dots,implicit&&m.events.some(event=>event.type==='note')));
           }
           else {
-            out.push(noteGlyph(e,x,top,score.clef,selected,state,C.keyAt(score,mi),beaming.stems.get(e.id),score));
+            const glyph=noteGlyph(e,x,top,score.clef,selected,state,C.keyAt(score,mi),beaming.stems.get(e.id),score);
+            out.push(layout.syncStrip?`<g data-sync-note="${time}" data-end="${time+len}" data-x="${x}">${glyph}</g>`:glyph);
             const tie=C.tieFlags(score,mi,eventIndex);
             if(tie.start||tie.stop&&eventIndex===0){
               const nextX=eventIndex+1<m.events.length?onsetX(g,time+len):x1;
