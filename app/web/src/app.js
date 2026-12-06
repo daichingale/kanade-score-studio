@@ -1851,10 +1851,28 @@
   const drumKitRows=window.KanadePercussion.rows('ドラムセット');
   const drumGridRows=part=>window.KanadePercussion.rows(part.instrumentKey==='drumSet'?'ドラムセット':C.soundName(part));
   const drumPitchMatches=(p,row)=>p.step===row[0]&&p.octave===row[1]&&p.alter===0;
+  // Distinguish straight note values from tuplets of the same number (e.g. 8 vs t8).
   function drumGridSpec(value=drumGridDen){
-    if(value===3)return {actual:3,normal:2,den:8,unit:320,group:960};
-    if(value===5||value===6)return {actual:value,normal:4,den:16,unit:960/value,group:960};
-    return {actual:0,den:value,unit:C.WHOLE/value,group:C.WHOLE/value};
+    const tagged=typeof value==='string'&&/^t\d+$/.test(value);
+    const actual=tagged?Number(value.slice(1)):[3,5,6].includes(Number(value))?Number(value):0;
+    if(actual){
+      if(!Number.isInteger(actual)||actual<2||actual>C.MAX_TUPLET_COUNT)throw Error('連符の音数が範囲外です');
+      const normal=C.TUPLETS[actual]??2**Math.floor(Math.log2(actual-1));
+      const den=actual===2?8:actual===4?16:4*normal;
+      const group=C.durationTicks(den)*normal;
+      if(!C.validTupletRatio(actual,normal))throw Error('使用できない連符です');
+      return {actual,normal,den,unit:group/actual,group};
+    }
+    const den=Number(value),unit=C.durationTicks(den);
+    return {actual:0,den,unit,group:unit};
+  }
+  function drumGridOptions(){
+    const labels={1:'全音符',2:'2分音符',4:'4分音符',8:'8分音符',16:'16分音符',32:'32分音符',64:'64分音符'};
+    return [...C.DENOMS.map(den=>[String(den),labels[den]]),
+      ...Array.from({length:C.MAX_TUPLET_COUNT-1},(_,i)=>{
+        const actual=i+2,spec=drumGridSpec('t'+actual);
+        return ['t'+actual,actual+'連符 ('+actual+':'+spec.normal+')'];
+      })];
   }
   function drumGridSlots(cap,value=drumGridDen){
     const spec=drumGridSpec(value),out=[];
@@ -2090,7 +2108,7 @@
     navigation.append(prev,make('strong',(mi+1)+' / '+part.measures.length+' 小節'),next);
     if(mobile.matches)navigation.append(btn(drumMobileFocus?'通常編集':'ドラム編集',()=>{drumMobileFocus=!drumMobileFocus;renderDrumGrid();}));
     controls.append(
-      select('グリッド音価',[[8,'8分'],[16,'16分'],[32,'32分'],[3,'3連'],[5,'5連'],[6,'6連']],String(drumGridDen),v=>{drumGridDen=Number(v);renderDrumGrid();}),
+      select('グリッド音価・連符',drumGridOptions(),[3,5,6].includes(drumGridDen)?'t'+drumGridDen:String(drumGridDen),v=>{drumGridDen=v.startsWith('t')?v:Number(v);renderDrumGrid();}),
       select('編集ツール',[['hit','入力・消去'],['stick','手順のみ'],['tech','奏法のみ']],drumTool,v=>drumTool=v),
       select('スティッキング',[['auto','手順 自動'],['none','手順なし'],['R','R'],['L','L'],['K','K'],['RF','RF'],['LF','LF']],drumHand,v=>drumHand=v),
       select('奏法',[['normal','通常'],['accent','アクセント'],['ghost','ゴースト'],['flam','フラム'],['diddle','ディドル']],drumTechnique,v=>drumTechnique=v),
@@ -2129,7 +2147,8 @@
     scroll.append(table);
     const kit=make('div');kit.className='drum-kit-pads';
     rows.forEach((row,i)=>{const pad=btn(row[2],()=>sound.audition([C.normalPitch(drumNewPitch(row,0,'none'))],C.soundName(part),0).catch(e=>showToast(e.message,true)));pad.dataset.drumPad=String(i);pad.style.cssText='border:2px solid '+row[3]+';background:'+row[3]+';color:#fff;border-radius:50%;width:66px;height:55px;font-size:10px;opacity:.36;transition:transform .07s';kit.append(pad);});
-    const hint=make('small','タップで入力。連符は空の拍から作成。手順・奏法のみの変更も可能。');
+    const spec=drumGridSpec();
+    const hint=make('small',spec.actual?spec.actual+'連符（'+spec.actual+':'+spec.normal+'）・'+(spec.group/C.TPQ)+'四分音符分。空いているグループから入力できます。':'タップで入力。全音符〜64分音符・連符を切り替えられます。手順・奏法のみの変更も可能。');
     hint.style.cssText='display:block;margin-top:6px;color:#bfc2cb';
     if(spans.some(s=>s.event.type==='note'&&(!slots.some(slot=>slot.tick===s.start)||s.event.pitches.some(p=>!rows.some(row=>drumPitchMatches(p,row))))))hint.textContent+=' グリッド外の音符は五線譜で編集してください。';
     const previousScroll=body.querySelector('[data-drum-scroll]')?.scrollLeft||0,previousTop=drumGridPanel.scrollTop;scroll.dataset.drumScroll='1';
