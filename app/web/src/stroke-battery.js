@@ -43,6 +43,8 @@ function routeEvents(plan,list){
 // World axes: +Z forward, +X player's left. Bass heads face ±X.
 function bassContact(depth,hand,lift=0){const sign=hand==='R'?-1:1;return [sign*(depth/2+.018+lift*.23),0,0];}
 function gait(beat,hand,mode='mark'){const p=((beat+(hand==='R'?.5:0))%1+1)%1,a=2*Math.PI*p;return {z:mode==='mark'?0:Math.cos(a)*.21,y:Math.max(0,Math.sin(a))*(mode==='high'?.28:mode==='mark'?.10:.075),pitch:Math.sin(a)*.15};}
+function cymbalPose(row,lift){const a=Math.max(0,Math.min(1,lift));return {gap:row===3?.028:row===0?.035:.035+.32*a,tilt:row===1?.38:.12*a};}
+function drillPosition(m,sets,beat){const base={x:m.x,z:0,yaw:m.section==='bass'?Math.PI/2:0};if(!sets?.length)return base;let i=0;while(i+1<sets.length&&sets[i+1].beat<=beat)i++;const a=sets[i],b=sets[i+1],p=a.points?.[m.id]||base,q=b?.points?.[m.id]||p,u=b?Math.max(0,Math.min(1,(beat-a.beat)/(b.beat-a.beat))):0;return {x:p.x+(q.x-p.x)*u,z:p.z+(q.z-p.z)*u,yaw:base.yaw};}
 function layout(H){const a=Math.round(H*.25),b=Math.round(H*.135),c=Math.round(H*.415);return [[0,a],[a,b],[a+b,c],[a+b+c,H-a-b-c]];}
 function loadThree(){
  if(root.THREE)return Promise.resolve(root.THREE);
@@ -68,7 +70,7 @@ async function create(canvas){
  for(let z=-10;z<=10;z+=5){fieldLines.push(new T.Vector3(-16,.008,z),new T.Vector3(16,.008,z));}
  scene.add(new T.LineSegments(new T.BufferGeometry().setFromPoints(fieldLines),lineMat));
  const group=new T.Group();scene.add(group);const camera=new T.PerspectiveCamera(36,1,.1,150);
- let movement='mark',quality='auto',lastFrameMs=0,scale3d=1,modelKey='',models=[],people=[],parts=[],counts={snare:7,tenor:3,cymbal:2},focus='bass',scoreFocus='focus',plan=null,attacks=new Map(),staffCache=new Map(),staffImages=new Map(),lastPlan=null,lastWidth=0,lastHeight=0,ready=false,disposed=false;
+ let drill=[],movement='mark',quality='auto',lastFrameMs=0,scale3d=1,modelKey='',models=[],people=[],parts=[],counts={snare:7,tenor:3,cymbal:2},focus='bass',scoreFocus='focus',plan=null,attacks=new Map(),staffCache=new Map(),staffImages=new Map(),lastPlan=null,lastWidth=0,lastHeight=0,ready=false,disposed=false;
  function drum(parent,x,y,z,r,depth,vertical=false){
   const holder=new T.Group();holder.position.set(x,y,z);if(vertical)holder.rotation.z=Math.PI/2;parent.add(holder);
   const shell=mesh(holder,cyl,0x101820,0,0,0);shell.scale.set(r,depth,r);
@@ -79,7 +81,7 @@ async function create(canvas){
   return {holder,head,rear,rest:0xe7e6df,contact:V(x,y+(vertical?0:depth/2+.02),z),r,depth,vertical};
  }
  function makePerson(m){
-  const p=new T.Group();p.position.x=m.x;group.add(p);const skin=0xeac1a1,navy=0x19212b;
+  const p=new T.Group();p.position.x=m.x;p.rotation.y=m.section==='bass'?Math.PI/2:0;group.add(p);const skin=0xeac1a1,navy=0x19212b;
   const legs={};for(const h of ['R','L']){const x=h==='R'?-.135:.135;legs[h]={hip:V(x,.85,0),thigh:rod(p,navy,.105),shin:rod(p,navy,.083),knee:ball(p,navy,x,.45,0,.09),shoe:ball(p,0x15191f,x,.07,.07,.115,.07,.20),sole:block(p,0xe4e7ea,x,.025,.07,.21,.035,.33)};}
   ball(p,m.color,0,1.13,0,.28,.36,.18);block(p,navy,0,.85,0,.42,.12,.24);for(const x of [-.14,.14]){block(p,0x343d46,x,1.22,.17,.065,.40,.04);ball(p,m.color,x*1.9,1.32,0,.115);}
   ball(p,skin,0,1.62,.015,.195,.23,.185);ball(p,0x25202a,0,1.72,-.025,.20,.16,.19);
@@ -95,7 +97,7 @@ async function create(canvas){
    const d=drum(p,0,1.13,.24+rad,rad,depth,true);drums.push(d);
   }
   if(m.section==='cymbal'){
-   for(const sign of [-1,1]){const d=mesh(p,cyl,0xd6b25b,sign*.25,1.10,.42);d.scale.set(.23,.027,.23);d.rotation.z=Math.PI/2;drums.push({head:d,rest:0xd6b25b,contact:V(sign*.25,1.10,.42)});}
+   for(const sign of [-1,1]){const holder=new T.Group();p.add(holder);const d=mesh(holder,cyl,0xd6b25b,0,0,0);d.scale.set(.23,.018,.23);d.rotation.z=Math.PI/2;const bell=ball(holder,0xe4c77a,sign*.025,0,0,.045,.085,.085);const strap=block(holder,0x29252a,sign*.066,0,0,.055,.11,.05);drums.push({holder,head:d,rest:0xd6b25b,contact:V(sign*.25,1.10,.42)});}
   }
   for(const h of ['R','L']){
    const sign=h==='R'?-1:1;
@@ -117,7 +119,7 @@ async function create(canvas){
   for(const model of models){
    const {m,drums,arms,legs,p}=model,a=attacks.get(m.id)||{R:[],L:[],attacks:[]};
    let activeRows=hitCache.get(m.part);if(!activeRows){const rows=P.rows(m.name);activeRows=Play.attackPulses(activePlan,t,m.part).map(p=>rows.findIndex(r=>p.step===r[0]&&p.octave===r[1]));hitCache.set(m.part,activeRows);}
-   const moving=t>=0&&movement!=='off';p.position.z=moving&&(movement==='glide'||movement==='high')?2*Math.sin(beat*Math.PI/16):0;m.z=p.position.z;
+   const moving=t>=0&&movement!=='off',dp=drillPosition(m,drill,beat);p.position.x=dp.x;p.rotation.y=dp.yaw;p.position.z=drill.length?dp.z:moving&&(movement==='glide'||movement==='high')?2*Math.sin(beat*Math.PI/16):0;m.z=p.position.z;m.drawX=p.position.x;
    for(const h of ['R','L']){const l=legs[h],step=moving?gait(beat/2,h,movement):{z:0,y:0,pitch:0},ankle=V(l.hip.x,.09+step.y,step.z),knee=l.hip.clone().lerp(ankle,.5).add(V(0,0,.065+step.y*.5));link(l.thigh,l.hip,knee);link(l.shin,knee,ankle);l.knee.position.copy(knee);l.shoe.position.copy(ankle).add(V(0,-.02,.07));l.sole.position.copy(ankle).add(V(0,-.07,.07));l.shoe.rotation.x=step.pitch;l.sole.rotation.x=step.pitch;}
    for(const [i,d] of drums.entries()){
     const on=m.section==='bass'?activeRows.includes(5-m.bass):m.section==='snare'?activeRows.length>0:m.section==='cymbal'?activeRows.length>0:activeRows.includes(i);if(d.lastOn!==on){d.lastOn=on;for(const head of [d.head,d.rear].filter(Boolean)){if(!head.userData.glowMaterial){head.material=head.material.clone();head.userData.glowMaterial=true;}head.material.emissive.setHex(on?0xe7c479:0);head.material.emissiveIntensity=on?.85:0;}}
@@ -127,7 +129,7 @@ async function create(canvas){
     const d=drums[row]||drums[0],lift=Number.isFinite(state.lift)?state.lift:0;
     let tip=d?d.contact.clone():V(sign*.22,1,.45);let hand;
     if(m.section==='bass'){const off=bassContact(d.depth,h,lift);tip=d.contact.clone().add(V(...off));hand=tip.clone().add(V(sign*.19,-.12,-.20));}
-    else if(m.section==='cymbal'){tip=V(sign*(.20+lift*.20),1.1,.42);hand=tip.clone().add(V(sign*.10,-.02,-.15));}
+    else if(m.section==='cymbal'){const pose=cymbalPose(row,lift),c=drums[h==='R'?0:1];c.holder.position.set(sign*(pose.gap/2+.009),1.15,.49);c.holder.rotation.set(0,sign*pose.tilt,0);hand=c.holder.position.clone().add(V(sign*.08,0,0));tip=hand.clone().add(V(0,0,.01));}
     else{tip.x+=sign*.045;tip.y+=lift*.43;hand=tip.clone().add(V(sign*.15,.13,-.28));}
     const elbow=o.shoulder.clone().lerp(hand,.53).add(V(sign*.09,-.10,0));
     link(o.upper,o.shoulder,elbow);link(o.fore,elbow,hand);o.hand.position.copy(hand);
@@ -137,7 +139,7 @@ async function create(canvas){
  }
  function view(w,h,mode){
   const subset=mode==='focus'&&focus!=='all'?people.filter(m=>m.section===focus):people;
-  const visible=subset.length?subset:people,min=visible[0]?.x??-1,max=visible.at(-1)?.x??1,center=(min+max)/2,span=Math.max(2,max-min+1.2),aspect=w/h;
+  const visible=subset.length?subset:people,min=Math.min(...visible.map(m=>m.drawX??m.x),-1),max=Math.max(...visible.map(m=>m.drawX??m.x),1),center=(min+max)/2,span=Math.max(2,max-min+1.2),aspect=w/h;
   camera.aspect=aspect;camera.fov=35;
   const distance=Math.max(3.5,span/(2*Math.tan(35*Math.PI/360)*aspect)*1.16);
   if(mode==='wide')camera.position.set(center+distance*.25,Math.max(3.5,distance*.30),distance);
@@ -175,7 +177,7 @@ async function create(canvas){
   g.beginPath();g.moveTo(0,y+h*.52);g.lineTo(w,y+h*.52);g.stroke();
   const cy=y+h*.55;
   for(const m of people){
-   const x=center+m.x*scale,py=cy-(m.z||0)*scale,rows=P.rows(m.name),hits=Play.attackPulses(activePlan,t,m.part),on=hits.some(p=>m.section!=='bass'||rows.findIndex(r=>p.step===r[0]&&p.octave===r[1])===5-m.bass);
+   const x=center+(m.drawX??m.x)*scale,py=cy-(m.z||0)*scale,rows=P.rows(m.name),hits=Play.attackPulses(activePlan,t,m.part),on=hits.some(p=>m.section!=='bass'||rows.findIndex(r=>p.step===r[0]&&p.octave===r[1])===5-m.bass);
    g.fillStyle='#'+m.color.toString(16).padStart(6,'0');g.beginPath();g.arc(x,py,Math.max(3,scale*.19),0,Math.PI*2);g.fill();
    if(on){g.strokeStyle='#fff2a9';g.lineWidth=3;g.stroke();}
    text(m.id,x,py-scale*.38,Math.max(8,Math.min(15,scale*.25)),'#e2e9ec','center');
@@ -191,7 +193,7 @@ async function create(canvas){
    const [y,hh]=L[index];const [rw,rh]=view(w,hh,mode);g.drawImage(renderer.domElement,0,0,rw,rh,0,y,w,hh);
    for(const m of people){
     if(mode==='focus'&&focus!=='all'&&m.section!==focus)continue;
-    const p=V(m.x,1.98,m.z||0).project(camera);if(Math.abs(p.x)>1||Math.abs(p.y)>1||p.z>1)continue;
+    const p=V(m.drawX??m.x,1.98,m.z||0).project(camera);if(Math.abs(p.x)>1||Math.abs(p.y)>1||p.z>1)continue;
     text(m.id,(p.x+1)*w/2,y+(1-p.y)*hh/2,Math.max(10,Math.min(18,w/(people.length*3))),'#eff4f6','center');
    }
    g.fillStyle='#0811169a';g.fillRect(0,y+hh-32,w,32);
@@ -202,7 +204,7 @@ async function create(canvas){
  }
  function progress(position,measure=0){if(!ready)return;const now=performance.now();if(position&&now-lastFrameMs<(quality==='low'?50:quality==='auto'&&scale3d<.8?32:24))return;lastFrameMs=now;const active=position?.attackPlan||plan;draw(position?.attackElapsed??-1,active,position?.measure??measure,position?.tick??0);}
  function dispose(){disposed=true;renderer.dispose();for(const m of mats.values())m.dispose();for(const d of geo.values())d.dispose();staffImages.clear();staffCache.clear();}
- return {setParts,setFocus,setMotion,prepareStaff,prepareCurrent,draw,progress,dispose,get plan(){return plan;}};
+ return {setParts,setFocus,setMotion,setDrill:sets=>{drill=sets||[];},prepareStaff,prepareCurrent,draw,progress,dispose,get plan(){return plan;}};
 }
-root.StrokeBattery={sections,members,routeEvents,bassContact,gait,layout,create};
+root.StrokeBattery={sections,members,routeEvents,bassContact,gait,cymbalPose,drillPosition,layout,create};
 })(globalThis);
