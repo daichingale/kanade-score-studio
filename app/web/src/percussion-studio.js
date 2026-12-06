@@ -383,7 +383,7 @@ function wire(){
 function refreshBattery(){
  if(!battery||!batteryOpen||batteryRecording)return;
  if(batteryDirty){battery.setParts(getBatteryParts(),batteryCounts);batteryDirty=false;}
- battery.setFocus($('batteryFocus').value,score.instrument);battery.progress(position,mi);
+ battery.setFocus($('batteryFocus').value,score.instrument);battery.setMotion($('batteryMotion').value,$('batteryPerformance').value);battery.progress(position,mi);
  // The SVG image decodes asynchronously. Redraw once when idle.
  if(!playing)battery.prepareCurrent(mi).then(()=>{if(batteryOpen&&!playing&&!batteryRecording)battery.progress(null,mi);}).catch(e=>$('batteryStatus').textContent=e.message);
 }
@@ -408,7 +408,7 @@ async function recordBattery(){
  const canvas=$('batteryCanvas'),original=[canvas.width,canvas.height],size=Number($('batteryQuality').value);
  try{
   await ctx.resume();$('batteryStatus').textContent='音声・楽譜を準備中';
-  battery.setParts(parts,batteryCounts);battery.setFocus($('batteryFocus').value,score.instrument);
+  battery.setParts(parts,batteryCounts);battery.setFocus($('batteryFocus').value,score.instrument);battery.setMotion($('batteryMotion').value,'high');
   await battery.prepareStaff();
   const engine=new window.KanadeAudio.Engine(),buffer=await engine.renderAudio(parts,mix,m=>$('batteryStatus').textContent=m);
   if(signal.aborted)throw Error('録画を中止しました');
@@ -446,7 +446,7 @@ function batteryDemo(){
 function wireBattery(){
  $('batteryDemo').onclick=()=>attempt(batteryDemo);
  $('batteryOpen').onclick=()=>attempt(openBattery);$('batteryClose').onclick=closeBattery;
- $('batteryFocus').onchange=()=>{if(batteryRecording)return;refreshBattery();};
+ for(const id of ['batteryFocus','batteryMotion','batteryPerformance'])$(id).onchange=()=>{if(batteryRecording)return;refreshBattery();};
  for(const [key,id] of [['snare','countSnare'],['tenor','countTenor'],['cymbal','countCymbal']])$(id).onchange=()=>attempt(()=>{if(batteryRecording)return;stopAudio();batteryCounts[key]=Math.max(0,Math.min(12,Math.round(Number($(id).value)||0)));$(id).value=batteryCounts[key];save();refreshBattery();});
  $('batteryPlay').onclick=()=>play(true);$('batteryStop').onclick=stopAudio;$('batteryRecord').onclick=()=>attempt(recordBattery);
 }
