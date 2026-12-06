@@ -120,7 +120,7 @@
         startTick:left.tick,endTick:end-offsets[right.mi]};
     }
     function performance(req){
-      const originals=api.parts(),reference=originals[0],rate=Number($('mixRate').value);
+      const originals=api.parts(),reference=originals[0],rate=req.practiceRate??Number($('mixRate').value);
       const tracks=req.scope==='part'?originals.filter(part=>part.id===req.part):originals;
       if(!tracks.length)throw Error('再生するパートが見つかりません');
       if(req.loop){
@@ -141,7 +141,7 @@
       const active=!!request,playing=active&&sound.playing&&!paused,loop=!!request?.loop;
       const position=last?(last.measure+1)+'小節 · '+(1+Math.floor(last.tick/api.beatLength(last.measure)))+'拍':'先頭';
       const waiting=loop&&last&&last.revision!==revision?' · 更新待ち':'';
-      const message=loop?position+' · 周回 '+(last?.pass||1)+waiting:position;
+      const message=loop?position+' · 周回 '+(last?.pass||1)+(request?.practice?' · 次 '+Math.round(request.practiceRate*100)+'%':'')+waiting:position;
       const key=JSON.stringify([playing,paused,active,sound.playing,loop,message]);
       if(controlSignature===key)return;
       controlSignature=key;
@@ -157,6 +157,16 @@
     }
     function progress(position){
       last=position;
+      if(request?.practice&&request.loop&&position.pass!==request.practicePass){
+        request.practicePass=position.pass;
+        const practice=request.practice;
+        const nextRate=Math.min(practice.end,practice.start+practice.step*position.pass);
+        if(nextRate!==request.practiceRate){
+          request.practiceRate=nextRate;
+          try{const next=performance(request);sound.updateLoop(next.tracks,{...next.options,revision:++revision});}
+          catch(error){stop();api.error(error.message);return;}
+        }
+      }
       api.progress(position,{follow:$('mixFollow').checked&&!request?.loop,loop:!!request?.loop});
       renderControls();
     }
@@ -255,7 +265,7 @@
     };
     refresh();
     return {toggle,toggleLoop,open,stop,playing,edit,refresh,exportMix:()=>C.copy(sound.mix),isLoop:()=>!!request?.loop,
-      loopMeasures:(first,lastMeasure)=>{last=null;launch(newRequest({loop:true,measures:[first,lastMeasure]}));},
+      loopMeasures:(first,lastMeasure,practice=null)=>{last=null;const next={...newRequest({loop:true,measures:[first,lastMeasure]}),scope:'part'};if(practice){next.practice=practice;next.practiceRate=practice.start;next.practicePass=0;}launch(next);},
       playAt:(mi,tick,part)=>{last=null;launch({...newRequest(),from:{mi,tick},part});}
     };
   }
