@@ -74,6 +74,12 @@
     return sorted;
   }
 
+  function clipRange(range, duration = Infinity) {
+    if (!range || !Number.isFinite(range.start) || !Number.isFinite(range.end) ||
+        range.start < 0 || range.end > duration || range.end - range.start < 0.099999) return null;
+    return {start: range.start, end: range.end};
+  }
+
   function mapping(clock, anchors) {
     const points = anchors.map(p => ({score: clock.seconds(p.tick), video: p.video}));
     function convert(value, from, to) {
@@ -157,5 +163,5 @@
     ], clock.offsets.at(-1), duration);
   }
 
-  return {transferKey, sessionSchema, open, clock, mapping, validateAnchors, audioEnvelope, suggest, floorIndex};
+  return {transferKey, sessionSchema, open, clock, mapping, validateAnchors, clipRange, audioEnvelope, suggest, floorIndex};
 });
