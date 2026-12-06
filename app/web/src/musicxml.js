@@ -117,7 +117,8 @@
         if(p){
           const cross=score.notehead==='cross'||neutral&&P.cross(sound,p);
           const color=neutral&&score.drumColors!==false?P.color(sound,p):null;
-          if(cross||color)out.push(`        <notehead${color?' color="'+color+'"':''}>${cross?'x':'normal'}</notehead>`);
+          const ghost=neutral&&e.articulations?.includes('drum-ghost');
+          if(cross||color||ghost)out.push(`        <notehead${color?' color="'+color+'"':''}${ghost?' parentheses="yes"':''}>${cross?'x':'normal'}</notehead>`);
         }
         if(j===0)for(const beam of beams.get(e.id)||[])out.push(`        <beam number="${beam.number}">${beam.value}</beam>`);
         const bracket=j===0&&e.tuplet&&(e.tuplet.index===0||C.tupletEnd(e)===e.tuplet.actual)?e:null;
