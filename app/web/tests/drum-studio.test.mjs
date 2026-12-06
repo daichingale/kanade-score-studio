@@ -15,7 +15,7 @@ const setup=new Function('C','window',`
 let score={...C.applyInstrumentStaves(C.createScore(),'drumSet'),clef:'percussion',instrument:'ドラムセット',sound:'ドラムセット'},voiceScope=null,staffScope=null;
 function commit(next){score=next;}
 ${block}
-return {get score(){return score},rows:drumKitRows,toggle:toggleDrumGridHit,slots:drumGridSlots,setDen:v=>drumGridDen=v,setTool:v=>drumTool=v,setHand:v=>drumHand=v,setTech:v=>drumTechnique=v};
+return {get score(){return score},rows:drumKitRows,toggle:toggleDrumGridHit,slots:drumGridSlots,spec:drumGridSpec,options:drumGridOptions,setDen:v=>drumGridDen=v,setTool:v=>drumTool=v,setHand:v=>drumHand=v,setTech:v=>drumTechnique=v};
 `);
 test('drum grid preserves simultaneous hits, sticking and note/rest duration',()=>{
  const d=setup(C,{KanadePercussion:P});
@@ -50,4 +50,33 @@ test('drum kit has unique pitch-to-pad mappings',()=>{
  const rows=P.rows('ドラムセット');
  assert.equal(rows.length,8);
  assert.deepEqual(rows.map(([step,octave])=>P.voice('ドラムセット',{step,octave}).index),[0,1,2,3,4,5,6,7]);
+});
+
+test('all seven straight note values, including quarter notes, can be entered',()=>{
+ for(const den of C.DENOMS){
+  const d=setup(C,{KanadePercussion:P});
+  d.setDen(den);d.toggle(0,0,d.rows[6]);
+  const event=d.score.measures[0].events[0];
+  assert.equal(event.den,den);assert.equal(event.tuplet,undefined);
+  assert.deepEqual(C.validateScore(d.score),[]);
+ }
+});
+test('2–32 tuplets use independent grid modes, preserve timing, and remain editable',()=>{
+ for(let actual=2;actual<=C.MAX_TUPLET_COUNT;actual++){
+  const d=setup(C,{KanadePercussion:P});d.setDen('t'+actual);
+  const spec=d.spec(),slots=d.slots(C.WHOLE).filter(slot=>slot.base===0);
+  assert.equal(slots.length,actual);assert.equal(slots.at(-1).end,spec.group);
+  for(const slot of slots)d.toggle(0,slot.tick,d.rows[6]);
+  const events=d.score.measures[0].events;
+  assert.equal(events.length,actual);
+  assert.ok(events.every(e=>e.type==='note'&&e.tuplet.actual===actual));
+  assert.equal(C.usedTicks(d.score.measures[0]),spec.group);
+  assert.equal(Play.compile([d.score]).events.length,actual);
+  d.toggle(0,slots.at(-1).tick,d.rows[6]);
+  assert.equal(d.score.measures[0].events.at(-1).type,'rest');
+  assert.deepEqual(C.validateScore(d.score),[]);
+  assert.match(R.render(d.score,null,R.MOBILE,0,'test'),/<svg/);
+ }
+ const d=setup(C,{KanadePercussion:P});
+ assert.equal(new Set(d.options().map(([value])=>value)).size,C.DENOMS.length+C.MAX_TUPLET_COUNT-1);
 });
