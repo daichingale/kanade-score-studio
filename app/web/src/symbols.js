@@ -23,6 +23,7 @@
   ['弦・管・打楽器',[
    ['up-bow','上げ弓',0xe612,'technical','up-bow'],['down-bow','下げ弓',0xe610,'technical','down-bow'],
    ['harmonic','ハーモニクス',0xe614,'technical','harmonic'],['snap-pizzicato','バルトーク・ピッツィカート',0xe631,'technical','snap-pizzicato'],
+   ['drum-ghost','ゴーストノート','( )','technical','other-technical'],
    ['left-hand-pizzicato','左手ピッツィカート','＋','technical','other-technical'],
    ['stopped','ストップ奏法','＋','technical','stopped'],['open-string','開放弦','○','technical','open-string'],
    ['heel','かかと','⌣','technical','heel'],['toe','つま先','∧','technical','toe'],
