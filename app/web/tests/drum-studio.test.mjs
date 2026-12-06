@@ -80,3 +80,17 @@ test('2–32 tuplets use independent grid modes, preserve timing, and remain edi
  const d=setup(C,{KanadePercussion:P});
  assert.equal(new Set(d.options().map(([value])=>value)).size,C.DENOMS.length+C.MAX_TUPLET_COUNT-1);
 });
+
+test('pad animation flashes at real attack times and turns off during sustained notes and rests',()=>{
+ const score={...C.applyInstrumentStaves(C.createScore(),'drumSet'),clef:'percussion',instrument:'ドラムセット',sound:'ドラムセット',tempo:120};
+ const snare={step:'C',octave:5,alter:0},kick={step:'F',octave:4,alter:0};
+ const diddle={...C.makeNote(snare,4),articulations:['tremolo-1']};
+ const chord=C.makeNote(kick,4);chord.pitches=C.normalizeChord([...chord.pitches,snare]);
+ score.measures[0].events=[C.makeNote(snare,4),C.makeRest(4),diddle,chord];
+ const plan=Play.region(Play.compile([score]));
+ const hits=t=>Play.attackPulses(plan,t,score.id).map(p=>p.step).sort().join('');
+ for(const [t,expected] of [[-.01,''],[0,'C'],[.05,'C'],[.1,''],[.49,''],[.7,''],[1,'C'],[1.1,''],[1.25,'C'],[1.35,''],[1.5,'CF'],[1.6,''],[2,'']])assert.equal(hits(t),expected);
+ const dense={duration:.2,events:[0,.04,.08,.12].map(time=>({part:score.id,pitches:[snare],time,duration:.04}))};
+ for(const [t,n] of [[.01,1],[.03,0],[.045,1],[.07,0],[.085,1],[.11,0]])assert.equal(Play.attackPulses(dense,t,score.id).length,n);
+ assert.deepEqual(Play.attackPulses(plan,0,'another-part'),[]);
+});
