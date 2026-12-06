@@ -1847,7 +1847,7 @@
   }
 
   // Drum Studio edits the actual score, not a parallel sequencer project.
-  let drumGridDen=16,drumGridPanel=null,drumHand='auto',drumTechnique='normal',drumTool='hit',drumPlaying=null,drumExporting=false,drumAbort=null,drumVideoCount='1',drumMobileFocus=true,drumPracticeOpen=false,drumPadsOpen=false,drumGridZoom='large';
+  let drumGridDen=16,drumGridPanel=null,drumHand='auto',drumTechnique='normal',drumTool='hit',drumPlaying=null,drumExporting=false,drumAbort=null,drumVideoCount='1',drumMobileFocus=true,drumPracticeOpen=false,drumPadsOpen=false,drumGridZoom='large',drumPatternLength='auto';
   const drumKitRows=window.KanadePercussion.rows('ドラムセット');
   const drumGridRows=part=>window.KanadePercussion.rows(part.instrumentKey==='drumSet'?'ドラムセット':C.soundName(part));
   const drumPitchMatches=(p,row)=>p.step===row[0]&&p.octave===row[1]&&p.alter===0;
@@ -1973,14 +1973,21 @@
     if(voiceScope||staffScope)throw Error('第1声部で操作してください');
     const pattern=window.KanadePercussion.pattern(id);
     if(!pattern)throw Error('練習パターンが見つかりません');
-    const bar=score.measures[mi];
-    if(bar.events.some(e=>e.type==='note')&&!confirm('この小節の第1声部を練習パターンで置き換えますか？'))return;
-    const {events}=buildDrumPattern(score,mi,pattern);
-    if(!events.length)throw Error('この小節にはパターンの音価が収まりません');
-    const next={...score,measures:score.measures.map((b,i)=>i===mi?{...b,events}:b)};
+    let next=score,offset=0,used=0;const replacements=new Map();
+    const max=drumPatternLength==='auto'?32:Number(drumPatternLength);
+    for(let k=0;k<max;k++){
+      const index=mi+k;
+      if(index>=next.measures.length)next=C.addMeasure(next);
+      const {events,steps}=buildDrumPattern(next,index,pattern,offset);
+      if(!steps)throw Error('この小節にはパターンの音価が収まりません');
+      replacements.set(index,events);offset+=steps;used++;
+      if(drumPatternLength==='auto'&&offset>=pattern.steps.length&&offset%pattern.steps.length===0)break;
+    }
+    if([...replacements.keys()].some(i=>score.measures[i]?.events.some(e=>e.type==='note'))&&!confirm(used+'小節の第1声部を練習パターンで置き換えますか？'))return;
+    next={...next,measures:next.measures.map((b,i)=>replacements.has(i)?{...b,events:replacements.get(i)}:b)};
     const errors=C.validateScore(next);if(errors.length)throw Error(errors[0]);
     drumGridDen=pattern.grid;
-    commit(next,'ルーディメンツ：'+pattern.label,events[0]?.id||null,mi);
+    commit(next,'ルーディメンツ：'+pattern.label,replacements.get(mi)[0]?.id||null,mi);
   }
   function drumProgress(position){
     drumPlaying=position;
@@ -2155,6 +2162,7 @@
     practice.append(btn('▶ 小節ループ',()=>{if(transport.isLoop())transport.stop();else transport.loopMeasures(mi,mi,null,'part');}),btn('■ 停止',()=>stopAudio()),rate,
       btn($('mixMetronome').checked?'クリック ON':'クリック OFF',()=>{$('mixMetronome').checked=!$('mixMetronome').checked;renderDrumGrid();}),
       btn('加速練習',()=>{transport.stop();transport.loopMeasures(mi,mi,{start:Number(rate.value),end:Math.max(1.25,Number(rate.value)),step:.05},'part');}),
+      select('パターンの長さ',[['auto','パターン長：自動'],['1','1小節'],['2','2小節'],['4','4小節'],['8','8小節']],drumPatternLength,v=>drumPatternLength=v),
       select('練習パターン',[['','練習パターンを選ぶ'],...window.KanadePercussion.patterns.filter(p=>p.group!=='ドラムセット'||part.instrumentKey==='drumSet'||C.soundName(part)==='ドラムセット').map(p=>[p.id,p.group+'｜'+p.label])], '',v=>{if(v)attempt(()=>drumPattern(mi,v));}),
       select('動画範囲',[['1','動画：1小節'],['2','動画：2小節'],['4','動画：4小節'],['all','動画：残り全部']],drumVideoCount,v=>drumVideoCount=v),
       btn(drumExporting?'動画出力を中止':'練習動画出力',()=>{if(drumExporting){drumAbort?.abort();return;}exportDrumVideo(mi,drumVideoCount==='all'?part.measures.length-mi:Number(drumVideoCount)).catch(e=>showToast(e.message,true));}));
