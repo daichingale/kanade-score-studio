@@ -163,5 +163,48 @@
     const {mi,tick}=C.locateTick(plan.offsets,absolute);
     return {measure:plan.measureMap?.[mi]??mi,tick,absolute,revision:plan.revision,progress:min(0,elapsed/plan.duration,1)};
   }
-  return {compile,region,position};
+  // Visual attacks follow the scheduled audio onsets, never the written sustain.
+  // Cache the attack timeline per playback region; dense repeated strokes must
+  // turn dark between hits, and flam/diddle attacks use the actual playback plan.
+  const attackCache=new WeakMap();
+  function attackPulses(plan,elapsed,part){
+    if(!plan||!Number.isFinite(elapsed)||elapsed<0||elapsed>=plan.duration)return [];
+    let parts=attackCache.get(plan);
+    if(!parts){
+      parts=new Map();
+      for(const event of plan.events){
+        if(!parts.has(event.part))parts.set(event.part,new Map());
+        const byPitch=parts.get(event.part);
+        for(const pitch of event.pitches){
+          const key=pitch.step+':'+pitch.octave+':'+pitch.alter;
+          if(!byPitch.has(key))byPitch.set(key,[]);
+          byPitch.get(key).push({time:event.time,duration:event.duration,pitch});
+        }
+      }
+      for(const byPitch of parts.values())for(const [key,list] of byPitch){
+        list.sort((a,b)=>a.time-b.time);
+        const distinct=[];
+        for(const item of list){
+          const prev=distinct.at(-1);
+          if(prev&&Math.abs(prev.time-item.time)<.000001)prev.duration=Math.max(prev.duration,item.duration);
+          else distinct.push({...item});
+        }
+        for(const [i,item] of distinct.entries()){
+          const gap=(distinct[i+1]?.time??plan.duration)-item.time;
+          item.until=item.time+Math.max(0,Math.min(.085,item.duration*.75,gap*.55));
+        }
+        byPitch.set(key,distinct);
+      }
+      attackCache.set(plan,parts);
+    }
+    const active=[];
+    for(const list of parts.get(part)?.values()||[]){
+      let lo=0,hi=list.length;
+      while(lo<hi){const mid=(lo+hi)>>1;if(list[mid].time<=elapsed)lo=mid+1;else hi=mid;}
+      const last=list[lo-1];
+      if(last&&elapsed<last.until)active.push(last.pitch);
+    }
+    return active;
+  }
+  return {compile,region,position,attackPulses};
 });
