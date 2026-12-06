@@ -188,7 +188,7 @@
       const request=++this.auditionRequest,version=this.generation,ctx=await this.ready();
       await this.prepareSamples(instrument,pitches.map(p=>root.KanadeCore.pitchMidi(p)+offset),version).catch(()=>{});
       if(version!==this.generation||request!==this.auditionRequest)return;
-      for(const pitch of pitches)this.strike(pitch,ctx.currentTime+.008,.24,.12/Math.sqrt(pitches.length),instrument,offset);
+      for(const pitch of pitches)this.strike(pitch,ctx.currentTime+.008,.24,.12/Math.sqrt(pitches.length)*root.KanadePlayback.strokeLevel(pitch),instrument,offset);
     }
     stop() {
       this.generation++;clearTimeout(this.timer);this.timer=null;
@@ -222,7 +222,7 @@
       stage('再生音をレンダリング中…');
       for(const event of plan.events){
         const level=this.eventLevel(event,plan);
-        for(const pitch of event.pitches)this.strike(pitch,origin+event.time,event.duration,level,event.instrument,event.offset,event.part,event.curve);
+        for(const pitch of event.pitches)this.strike(pitch,origin+event.time,event.duration,level*P.strokeLevel(pitch),event.instrument,event.offset,event.part,event.curve);
       }
       const rendered=await this.context.startRendering();
       const settings=root.KanadeMastering.settings(mix.mastering);
@@ -300,7 +300,7 @@
               const start=Math.max(now+.003,origin+event.time);
               const curve=elapsed?trimCurve(event.curve,elapsed):event.curve;
               const level=this.eventLevel(event,plan);
-              for(const pitch of event.pitches)this.strike(pitch,start,duration,level,event.instrument,event.offset,event.part,curve);
+              for(const pitch of event.pitches)this.strike(pitch,start,duration,level*P.strokeLevel(pitch),event.instrument,event.offset,event.part,curve);
             }
             if(!options.loop||origin+plan.duration>horizon)break;
             const next=session.pending||plan;session.pending=null;
