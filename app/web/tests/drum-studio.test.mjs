@@ -10,12 +10,13 @@ require('../src/notation.js');
 const R=require('../src/renderer.js');
 const Play=require('../src/playback.js');
 const app=readFileSync(new URL('../src/app.js',import.meta.url),'utf8');
-const block=app.slice(app.indexOf('  let drumGridDen=16'),app.indexOf('  function drumPattern('));
+const block=app.slice(app.indexOf('  let drumGridDen=16'),app.indexOf('  function drumProgress('));
 const setup=new Function('C','window',`
 let score={...C.applyInstrumentStaves(C.createScore(),'drumSet'),clef:'percussion',instrument:'ドラムセット',sound:'ドラムセット'},voiceScope=null,staffScope=null;
 function commit(next){score=next;}
 ${block}
-return {get score(){return score},rows:drumKitRows,toggle:toggleDrumGridHit,slots:drumGridSlots,spec:drumGridSpec,options:drumGridOptions,setDen:v=>drumGridDen=v,setTool:v=>drumTool=v,setHand:v=>drumHand=v,setTech:v=>drumTechnique=v};
+function confirm(){return true;}
+return {get score(){return score},rows:drumKitRows,toggle:toggleDrumGridHit,build:buildDrumPattern,pattern:drumPattern,slots:drumGridSlots,spec:drumGridSpec,options:drumGridOptions,setDen:v=>drumGridDen=v,setTool:v=>drumTool=v,setHand:v=>drumHand=v,setTech:v=>drumTechnique=v};
 `);
 test('drum grid preserves simultaneous hits, sticking and note/rest duration',()=>{
  const d=setup(C,{KanadePercussion:P});
@@ -93,4 +94,32 @@ test('pad animation flashes at real attack times and turns off during sustained 
  const dense={duration:.2,events:[0,.04,.08,.12].map(time=>({part:score.id,pitches:[snare],time,duration:.04}))};
  for(const [t,n] of [[.01,1],[.03,0],[.045,1],[.07,0],[.085,1],[.11,0]])assert.equal(Play.attackPulses(dense,t,score.id).length,n);
  assert.deepEqual(Play.attackPulses(plan,0,'another-part'),[]);
+});
+
+test('full and tap strokes preserve case and individual playback levels',()=>{
+ const d=setup(C,{KanadePercussion:P});d.setHand('r');d.toggle(0,0,d.rows[6]);d.setHand('L');d.toggle(0,0,d.rows[0]);
+ const pitches=d.score.measures[0].events[0].pitches;
+ assert.deepEqual(pitches.map(p=>p.sticking).sort(),['L','r']);
+ assert.equal(Play.strokeLevel(pitches.find(p=>p.sticking==='r')),.45);
+ assert.equal(Play.strokeLevel(pitches.find(p=>p.sticking==='L')),1);
+ assert.deepEqual(C.validateScore(d.score),[]);
+});
+test('all practice patterns generate valid notes, playback, and engraving for matching percussion parts',()=>{
+ const d=setup(C,{KanadePercussion:P});
+ for(const name of ['ドラムセット','マーチング・スネア','マーチング・テナー','マーチング・バスドラム','マーチング・シンバル']){
+  for(const pattern of P.patterns){
+   if(pattern.group==='ドラムセット'&&name!=='ドラムセット')continue;
+   const part={...d.score,instrument:name,sound:name,instrumentKey:name==='ドラムセット'?'drumSet':'other',measures:[{...d.score.measures[0],events:[]}]};
+   part.measures[0].events=d.build(part,0,pattern).events;
+   assert.deepEqual(C.validateScore(part),[],pattern.id);
+   assert.ok(Play.compile([part]).events.length,pattern.id);
+   assert.match(R.render(part,null,R.MOBILE,0,'test'),/<svg/);
+  }
+ }
+});
+test('8 on a hand auto generation contains both hands across two measures',()=>{
+ const d=setup(C,{KanadePercussion:P});d.pattern(0,'eight');
+ assert.equal(d.score.measures.length,2);
+ assert.deepEqual(d.score.measures.map(m=>m.events.map(e=>e.pitches[0].sticking)),[Array(8).fill('R'),Array(8).fill('L')]);
+ assert.deepEqual(C.validateScore(d.score),[]);
 });
