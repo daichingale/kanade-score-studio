@@ -65,3 +65,14 @@ test('playback and export ranges require ordered endpoints within the video', ()
   assert.equal(S.clipRange({start: 1, end: 3.1}, 3), null);
   assert.equal(S.clipRange({start: 1}, 3), null);
 });
+
+test('editing a timestamp preserves the score position and rejects out-of-order edits', () => {
+  const points = [{tick: 0, video: 1}, {tick: 120, video: 2}, {tick: 240, video: 3}];
+  const edited = S.updateAnchorTime(points, 1, 2.125, 240, 3);
+  assert.deepEqual(edited[1], {tick: 120, video: 2.125});
+  assert.equal(points[1].video, 2);
+  assert.throws(() => S.updateAnchorTime(points, 1, 3, 240, 3), /順序/);
+  assert.throws(() => S.updateAnchorTime(points, 1, 0.95, 240, 3), /順序/);
+  assert.throws(() => S.updateAnchorTime(points, 2, 3.001, 240, 3), /範囲/);
+  assert.throws(() => S.updateAnchorTime(points, 1, NaN, 240, 3), /範囲/);
+});

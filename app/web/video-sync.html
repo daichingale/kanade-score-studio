@@ -43,8 +43,9 @@
     .settings label { display: grid; gap: 4px; min-width: 0; font-size: 13px; }
     .settings select { width: 100%; }
     .anchors { display: grid; gap: 5px; max-height: 225px; overflow: auto; margin: 0; padding: 0; list-style: none; }
-    .anchors li { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 4px; }
+    .anchors li { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 4px; }
     .anchors button { text-align: left; }
+    #anchor-editor input { width: 100px; }
     #status { min-height: 1.4em; }
     [hidden] { display: none !important; }
     @media (max-width: 760px) { main { grid-template-columns: 1fr; } .panel { padding: 10px; } }
@@ -129,6 +130,17 @@
           <button type="button" id="apply-proposal">採用</button><button type="button" id="discard-proposal">破棄</button>
         </div>
         <ul id="anchors" class="anchors" aria-label="登録済みの同期点"></ul>
+        <form id="anchor-editor" hidden novalidate>
+          <fieldset id="anchor-edit-controls">
+            <legend id="anchor-edit-label">同期点の時刻を編集</legend>
+            <div class="row">
+              <label>動画時刻（秒） <input id="anchor-edit-time" type="number" min="0" step="any" inputmode="decimal" required></label>
+              <button type="submit" class="primary">保存</button>
+              <button type="button" id="anchor-edit-cancel">キャンセル</button>
+            </div>
+            <p id="anchor-edit-error" class="error" role="alert"></p>
+          </fieldset>
+        </form>
         <button type="button" id="save-session" disabled>楽譜と同期設定を保存</button>
       </section>
       <section class="panel" aria-labelledby="export-heading">
