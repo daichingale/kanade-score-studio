@@ -17,6 +17,7 @@
   let parts = [], clock, strip, mapper, anchors = [], proposal = null, videoFile, videoUrl;
   let expectedVideo, recording, analysing = false, frame, scoreRead = 0;
   let range = {};
+  let editingAnchor = null;
   const readyVideo = () => video.readyState >= 1 && Number.isFinite(video.duration) && video.duration > 0;
   const status = (message, error = false) => {
     $('status').textContent = message;
@@ -197,6 +198,7 @@
     $('position-tools').disabled = $('play').disabled;
     $('range-tools').disabled = $('play').disabled;
     $('anchor-form').disabled = !usable;
+    $('anchor-edit-controls').disabled = !usable;
     $('beat').disabled = $('bar').value === 'end';
     $('auto').disabled = analysing || !usable;
     $('export').disabled = !usable || !formats.length || !preview.captureStream || !window.AudioContext;
@@ -216,7 +218,8 @@
     $('play').textContent = video.paused ? '再生' : '一時停止';
     for (const button of $('anchors').querySelectorAll('button')) {
       const time = button.dataset.videoTime;
-      button.disabled = !!recording || (time !== undefined && (!readyVideo() || Number(time) > video.duration));
+      button.disabled = !!recording || (button.hasAttribute('data-edit-anchor') && !usable) ||
+        (time !== undefined && (!readyVideo() || Number(time) > video.duration));
     }
   }
 
@@ -294,6 +297,7 @@
   }
 
   function setAnchors(points) {
+    closeAnchorEditor();
     anchors = points;
     mapper = S.mapping(clock, anchors);
     proposal = null;
@@ -312,17 +316,41 @@
         if (!end) $('beat').value = String(1 + tick / beatLength(mi));
         syncUI();
       };
+      const edit = document.createElement('button');
+      edit.type = 'button';
+      edit.dataset.editAnchor = index;
+      edit.textContent = '編集';
+      edit.setAttribute('aria-label', `${label}の動画時刻を編集`);
+      edit.onclick = () => {
+        video.pause();
+        editingAnchor = index;
+        $('anchor-edit-label').textContent = `${label}の動画時刻`;
+        $('anchor-edit-error').textContent = '';
+        const input = $('anchor-edit-time');
+        input.value = point.video;
+        input.max = video.duration;
+        $('anchor-editor').hidden = false;
+        input.focus();
+        input.select();
+      };
       const remove = document.createElement('button');
       remove.type = 'button';
       remove.textContent = '削除';
       remove.setAttribute('aria-label', `${label}の同期点を削除`);
       remove.onclick = () => setAnchors(anchors.filter((_, i) => i !== index));
-      li.append(jump, remove);
+      li.append(jump, edit, remove);
       return li;
     });
     $('anchors').replaceChildren(...items);
     syncUI();
     requestPaint();
+  }
+
+  function closeAnchorEditor(restoreFocus = false) {
+    const previous = editingAnchor;
+    editingAnchor = null;
+    $('anchor-editor').hidden = true;
+    if (restoreFocus && previous !== null) document.querySelector(`[data-edit-anchor="${previous}"]`)?.focus();
   }
 
   async function readScore(file, version) {
@@ -506,6 +534,7 @@
     input.value = '';
     if (!file) return;
     video.pause();
+    closeAnchorEditor();
     const old = videoFile || expectedVideo;
     if (!old || file.name !== old.name || file.size !== old.size) {
       range = {};
@@ -565,6 +594,20 @@
     setAnchors(S.validateAnchors(next, clock.offsets.at(-1)));
     status('同期点を登録しました。');
   });
+  $('anchor-edit-cancel').onclick = () => closeAnchorEditor(true);
+  $('anchor-editor').onsubmit = event => {
+    event.preventDefault();
+    if (editingAnchor === null || recording || !readyVideo()) return;
+    const index = editingAnchor, time = $('anchor-edit-time').valueAsNumber;
+    try {
+      setAnchors(S.updateAnchorTime(anchors, index, time, clock.offsets.at(-1), video.duration));
+      seek(time);
+      document.querySelector(`[data-edit-anchor="${index}"]`)?.focus();
+      status('同期点の時刻を更新しました。');
+    } catch (error) {
+      $('anchor-edit-error').textContent = error.message;
+    }
+  };
   $('auto').onclick = run(suggest);
   $('apply-proposal').onclick = () => { setAnchors(proposal.points); status('同期点候補を採用しました。'); };
   $('discard-proposal').onclick = () => { proposal = null; syncUI(); requestPaint(); status('同期点候補を破棄しました。'); };

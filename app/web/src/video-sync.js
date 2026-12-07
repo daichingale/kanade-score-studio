@@ -80,6 +80,15 @@
     return {start: range.start, end: range.end};
   }
 
+  function updateAnchorTime(points, index, video, endTick, duration) {
+    if (!points[index]) throw Error('編集する同期点が見つかりません。');
+    if (!Number.isFinite(video) || video < 0 || video > duration) {
+      throw Error('動画の範囲内で時刻を秒で入力してください。');
+    }
+    const next = points.map((point, i) => i === index ? {...point, video} : point);
+    return validateAnchors(next, endTick);
+  }
+
   function mapping(clock, anchors) {
     const points = anchors.map(p => ({score: clock.seconds(p.tick), video: p.video}));
     function convert(value, from, to) {
@@ -163,5 +172,5 @@
     ], clock.offsets.at(-1), duration);
   }
 
-  return {transferKey, sessionSchema, open, clock, mapping, validateAnchors, clipRange, audioEnvelope, suggest, floorIndex};
+  return {transferKey, sessionSchema, open, clock, mapping, validateAnchors, updateAnchorTime, clipRange, audioEnvelope, suggest, floorIndex};
 });
