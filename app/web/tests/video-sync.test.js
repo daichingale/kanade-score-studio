@@ -50,6 +50,27 @@ test('auto sync finds an offset and tempo scale from a non-repeating rhythm', ()
   assert.equal(S.suggest(clock, attacks, {edges: new Float32Array(edges.length), rate}, duration), null);
 });
 
+test('auto sync recovers the same attacks from mono and opposite-phase stereo', () => {
+  let score = C.createScore();
+  score = C.addMeasure(C.addMeasure(score));
+  score.tempo = 120;
+  const clock = S.clock(score);
+  const attacks = [0, 1, 2.75, 4.5, 5, 7.25, 10.5].map(beat => C.TPQ * beat);
+  const sampleRate = 16000, duration = 9, offset = 1.37;
+  const left = new Float32Array(sampleRate * duration);
+  for (const attack of attacks) {
+    const start = Math.round((offset + clock.seconds(attack) * 1.11) * sampleRate);
+    for (let i = 0; i < 300; i++) left[start + i] = Math.sin(i * Math.PI / 11) * (1 - i / 300);
+  }
+  function envelope(...channels) {
+    return S.audioEnvelope({sampleRate, length: left.length, numberOfChannels: channels.length,
+      getChannelData: index => channels[index]});
+  }
+  const mono = S.suggest(clock, attacks, envelope(left), duration);
+  assert.ok(mono && Math.abs(mono[0].video - offset) < 0.04);
+  assert.deepEqual(S.suggest(clock, attacks, envelope(left, left.map(sample => -sample)), duration), mono);
+});
+
 test('the synchronized strip marks note onset without changing default SVG output', () => {
   const score = C.createScore();
   score.measures[0].events = [C.makeRest(4), C.makeNote({step: 'G', octave: 4, alter: 0}, 4)];

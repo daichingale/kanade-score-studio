@@ -108,19 +108,26 @@
     const rate = 100;
     const hop = Math.max(1, Math.round(audio.sampleRate / rate));
     const edges = new Float32Array(Math.floor(audio.length / hop));
-    const channel = audio.getChannelData(0);
-    const right = audio.numberOfChannels > 1 ? audio.getChannelData(1) : null;
-    let last = 0, slow = 0, oldLevel = 0;
+    const channels = Array.from({length: audio.numberOfChannels}, (_, index) => audio.getChannelData(index));
+    const previous = new Float64Array(channels.length);
+    const samplesPerFrame = hop * channels.length;
+    let slow = 0, oldLevel = 0;
     for (let frame = 0; frame < edges.length; frame++) {
       let energy = 0, treble = 0;
-      for (let i = frame * hop; i < (frame + 1) * hop; i++) {
-        const sample = right ? (channel[i] + right[i]) * 0.5 : channel[i];
-        const diff = sample - last;
-        energy += sample * sample;
-        treble += diff * diff;
-        last = sample;
+      // Measure power before combining channels so opposite phases cannot cancel an attack.
+      for (let ch = 0; ch < channels.length; ch++) {
+        const channel = channels[ch];
+        let last = previous[ch];
+        for (let i = frame * hop; i < (frame + 1) * hop; i++) {
+          const sample = channel[i];
+          const diff = sample - last;
+          energy += sample * sample;
+          treble += diff * diff;
+          last = sample;
+        }
+        previous[ch] = last;
       }
-      const level = Math.log1p(70 * Math.sqrt(energy / hop) + 150 * Math.sqrt(treble / hop));
+      const level = Math.log1p(70 * Math.sqrt(energy / samplesPerFrame) + 150 * Math.sqrt(treble / samplesPerFrame));
       edges[frame] = Math.max(0, level - oldLevel) + Math.max(0, level - slow - 0.1) * 0.2;
       slow = slow * 0.86 + level * 0.14;
       oldLevel = level;
