@@ -445,7 +445,7 @@
     syncUI();
     $('export-progress').value = 0;
     status(`${label}を書き出し中です。完了までこのタブを表示してください。`);
-    let recorder, canvasStream, dst, raf = 0;
+    let recorder, canvasStream, dst, raf = 0, progressTimer;
     const hidden = () => {
       if (document.hidden) controller.abort(Error('タブが非表示になったため書き出しを中止しました。'));
     };
@@ -476,10 +476,15 @@
           if (recorder.state !== 'inactive') recorder.stop();
         };
         function tick() {
-          if (sourceVideo.currentTime >= clip.end) { stop(); return; }
-          paint();
-          $('export-progress').value = (sourceVideo.currentTime - clip.start) / (clip.end - clip.start);
-          raf = requestAnimationFrame(tick);
+          if (signal.aborted) return;
+          try {
+            if (sourceVideo.currentTime >= clip.end) { stop(); return; }
+            paint();
+            $('export-progress').value = (sourceVideo.currentTime - clip.start) / (clip.end - clip.start);
+            raf = requestAnimationFrame(tick);
+          } catch (error) {
+            reject(error);
+          }
         }
         recorder.ondataavailable = event => { if (event.data.size) chunks.push(event.data); };
         recorder.onstop = resolve;
@@ -490,6 +495,17 @@
         if (signal.aborted) abort();
         else {
           recorder.start(500);
+          let lastTime = sourceVideo.currentTime;
+          let lastProgress = performance.now();
+          progressTimer = setInterval(() => {
+            const now = performance.now(), time = sourceVideo.currentTime;
+            if (time > lastTime) {
+              lastTime = time;
+              lastProgress = now;
+            } else if (now - lastProgress >= 8000) {
+              controller.abort(Error('書き出し中に動画の再生が止まりました。もう一度書き出してください。'));
+            }
+          }, 1000);
           sourceVideo.play().then(tick, reject);
         }
       });
@@ -500,6 +516,7 @@
       download(result, parts[0].title.replace(/[\\/:*?"<>|]/g, '_') + '-演奏動画.' + ext);
       status(`${label}を書き出しました。`);
     } finally {
+      clearInterval(progressTimer);
       cancelAnimationFrame(raf);
       document.removeEventListener('visibilitychange', hidden);
       sourceVideo.onended = sourceVideo.onerror = null;
