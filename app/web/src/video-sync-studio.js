@@ -201,7 +201,8 @@
     $('anchor-edit-controls').disabled = !usable;
     $('beat').disabled = $('bar').value === 'end';
     $('auto').disabled = analysing || !usable;
-    $('export').disabled = !usable || !formats.length || !preview.captureStream || !window.AudioContext;
+    $('export').disabled = !usable || !!proposal || !formats.length || !preview.captureStream || !window.AudioContext;
+    $('export-sync-notice').hidden = !proposal;
     const clip = readyVideo() && S.clipRange(range, video.duration);
     $('export-range').disabled = $('export').disabled || !clip;
     $('range-clear').disabled = range.start === undefined && range.end === undefined;
@@ -431,10 +432,11 @@
 
   async function exportVideo(clip = {start: 0, end: video.duration}) {
     if (recording) return;
+    if (proposal) throw Error('同期候補を採用または破棄してから書き出してください。');
     const selected = formats[Number($('format').value)];
     if (!selected) throw Error('このブラウザで書き出せる動画形式がありません。');
     const [mime, label, ext] = selected, fps = Number($('fps').value);
-    const map = proposal?.map || mapper, model = strip, settings = options();
+    const map = mapper, model = strip, settings = options();
     const audio = new AudioContext(), resumeAudio = audio.resume();
     const controller = recording = new AbortController(), {signal} = controller;
     const sourceVideo = document.createElement('video');
