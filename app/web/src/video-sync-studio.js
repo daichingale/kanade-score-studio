@@ -613,11 +613,22 @@
     setAnchors(S.validateAnchors(next, clock.offsets.at(-1)));
     status('同期点を登録しました。');
   });
+  const anchorTimeInput = $('anchor-edit-time');
+  for (const button of document.querySelectorAll('[data-anchor-nudge]')) {
+    button.onclick = () => {
+      if (editingAnchor === null || recording || !readyVideo()) return;
+      const time = Number.isFinite(anchorTimeInput.valueAsNumber)
+        ? anchorTimeInput.valueAsNumber : anchors[editingAnchor].video;
+      const adjusted = Number((time + Number(button.dataset.anchorNudge)).toFixed(9));
+      anchorTimeInput.value = Math.max(0, Math.min(video.duration, adjusted));
+      $('anchor-edit-error').textContent = '';
+    };
+  }
   $('anchor-edit-cancel').onclick = () => closeAnchorEditor(true);
   $('anchor-editor').onsubmit = event => {
     event.preventDefault();
     if (editingAnchor === null || recording || !readyVideo()) return;
-    const index = editingAnchor, time = $('anchor-edit-time').valueAsNumber;
+    const index = editingAnchor, time = anchorTimeInput.valueAsNumber;
     try {
       setAnchors(S.updateAnchorTime(anchors, index, time, clock.offsets.at(-1), video.duration));
       seek(time);
