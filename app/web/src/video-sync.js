@@ -149,7 +149,7 @@
       for (let delta = -6; delta <= 6; delta++) value = Math.max(value, (normalized[i + delta] || 0) * (1 - Math.abs(delta) / 9));
       return value;
     });
-    const limit = Math.min(45, duration - span * 0.75);
+    const limit = Math.min(90, duration - span * 0.75);
     function fit(offset, scale) {
       let sum = 0;
       for (const note of notes) {

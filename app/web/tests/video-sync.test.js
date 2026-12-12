@@ -50,6 +50,26 @@ test('auto sync finds an offset and tempo scale from a non-repeating rhythm', ()
   assert.equal(S.suggest(clock, attacks, {edges: new Float32Array(edges.length), rate}, duration), null);
 });
 
+test('auto sync finds the performance after a minute of pre-roll', () => {
+  let score = C.createScore();
+  score = C.addMeasure(C.addMeasure(score));
+  score.tempo = 120;
+  const clock = S.clock(score);
+  const attacks = [0, 1, 2.75, 4.5, 5, 7.25, 10.5].map(beat => C.TPQ * beat);
+  const rate = 100;
+  const duration = 72;
+  const offset = 63.37;
+  const edges = new Float32Array(duration * rate);
+  // A few isolated sounds during setup should not beat the performance rhythm.
+  for (const time of [2, 13.5, 41]) edges[Math.round(time * rate)] = 1;
+  for (const tick of attacks) edges[Math.round((offset + clock.seconds(tick) * 1.11) * rate)] = 1;
+  const proposal = S.suggest(clock, attacks, {edges, rate}, duration);
+  assert.ok(proposal);
+  const map = S.mapping(clock, proposal);
+  assert.ok(Math.abs(map.videoAt(0) - offset) < 0.04);
+  assert.ok(Math.abs(map.videoAt(attacks.at(-1)) - (offset + 5.25 * 1.11)) < 0.06);
+});
+
 test('auto sync recovers the same attacks from mono and opposite-phase stereo', () => {
   let score = C.createScore();
   score = C.addMeasure(C.addMeasure(score));
