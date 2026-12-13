@@ -430,6 +430,22 @@
     });
   }
 
+  async function waitForExportPreparation(pending, signal) {
+    let timeout, cancel;
+    const interrupted = new Promise((_, reject) => {
+      cancel = () => reject(signal.reason);
+      signal.addEventListener('abort', cancel, {once: true});
+      timeout = setTimeout(() => reject(Error('書き出しの準備がタイムアウトしました。もう一度お試しください。')), 15000);
+      if (signal.aborted) cancel();
+    });
+    try {
+      return await Promise.race([pending, interrupted]);
+    } finally {
+      clearTimeout(timeout);
+      signal.removeEventListener('abort', cancel);
+    }
+  }
+
   async function exportVideo(clip = {start: 0, end: video.duration}) {
     if (recording) return;
     if (proposal) throw Error('同期候補を採用または破棄してから書き出してください。');
@@ -437,7 +453,7 @@
     if (!selected) throw Error('このブラウザで書き出せる動画形式がありません。');
     const [mime, label, ext] = selected, fps = Number($('fps').value);
     const map = mapper, model = strip, settings = options();
-    const audio = new AudioContext(), resumeAudio = audio.resume();
+    const audio = new AudioContext();
     const controller = recording = new AbortController(), {signal} = controller;
     const sourceVideo = document.createElement('video');
     sourceVideo.playsInline = true;
@@ -453,7 +469,7 @@
     };
     document.addEventListener('visibilitychange', hidden);
     try {
-      await resumeAudio;
+      await waitForExportPreparation(audio.resume(), signal);
       await waitForMedia(sourceVideo, signal);
       if (clip.start > 0) await waitForMedia(sourceVideo, signal, clip.start);
       const canvas = document.createElement('canvas');
@@ -462,7 +478,8 @@
       const target = canvas.getContext('2d', {alpha: false});
       const paint = () => draw(target, sourceVideo, model, map, settings);
       const [first, end] = paint();
-      await Promise.all(model.bars.slice(first, end).map((_, i) => model.get(first + i).ready));
+      const barsReady = Promise.all(model.bars.slice(first, end).map((_, i) => model.get(first + i).ready));
+      await waitForExportPreparation(barsReady, signal);
       signal.throwIfAborted();
       paint();
       canvasStream = canvas.captureStream(fps);
