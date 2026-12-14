@@ -17,6 +17,7 @@
   let parts = [], clock, strip, mapper, anchors = [], proposal = null, videoFile, videoUrl;
   let expectedVideo, recording, analysing = false, frame, scoreRead = 0;
   let range = {};
+  let anchorsBeforeDelete = null;
   let editingAnchor = null;
   const readyVideo = () => video.readyState >= 1 && Number.isFinite(video.duration) && video.duration > 0;
   const status = (message, error = false) => {
@@ -199,6 +200,8 @@
     $('range-tools').disabled = $('play').disabled;
     $('anchor-form').disabled = !usable;
     $('anchor-edit-controls').disabled = !usable;
+    $('undo-anchor-delete').hidden = anchorsBeforeDelete === null;
+    $('undo-anchor-delete').disabled = !!recording;
     $('beat').disabled = $('bar').value === 'end';
     $('auto').disabled = analysing || !usable;
     $('export').disabled = !usable || !!proposal || !formats.length || !preview.captureStream || !window.AudioContext;
@@ -297,7 +300,8 @@
     await video.play();
   }
 
-  function setAnchors(points) {
+  function setAnchors(points, beforeDelete = null) {
+    anchorsBeforeDelete = beforeDelete;
     closeAnchorEditor();
     anchors = points;
     mapper = S.mapping(clock, anchors);
@@ -338,7 +342,11 @@
       remove.type = 'button';
       remove.textContent = '削除';
       remove.setAttribute('aria-label', `${label}の同期点を削除`);
-      remove.onclick = () => setAnchors(anchors.filter((_, i) => i !== index));
+      remove.onclick = () => {
+        setAnchors(anchors.filter((_, i) => i !== index), anchors);
+        $('undo-anchor-delete').focus();
+        status('同期点を削除しました。');
+      };
       li.append(jump, edit, remove);
       return li;
     });
@@ -554,6 +562,7 @@
     if (!file) return;
     video.pause();
     closeAnchorEditor();
+    anchorsBeforeDelete = null;
     const old = videoFile || expectedVideo;
     if (!old || file.name !== old.name || file.size !== old.size) {
       range = {};
@@ -613,6 +622,12 @@
     setAnchors(S.validateAnchors(next, clock.offsets.at(-1)));
     status('同期点を登録しました。');
   });
+  $('undo-anchor-delete').onclick = () => {
+    if (!anchorsBeforeDelete || recording) return;
+    setAnchors(anchorsBeforeDelete);
+    $('anchors').querySelector('button[data-edit-anchor]:enabled')?.focus();
+    status('削除した同期点を復元しました。');
+  };
   $('anchor-edit-cancel').onclick = () => closeAnchorEditor(true);
   $('anchor-editor').onsubmit = event => {
     event.preventDefault();
