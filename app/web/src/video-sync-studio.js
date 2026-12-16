@@ -192,6 +192,10 @@
     return `${Math.floor(digits / 6000)}:${String(Math.floor(digits / 100) % 60).padStart(2, '0')}.${String(digits % 100).padStart(2, '0')}`;
   }
 
+  function hasOutOfRangeAnchors() {
+    return anchors.some(point => point.video > video.duration + 0.001);
+  }
+
   function syncUI() {
     const usable = readyVideo() && !!strip && !recording;
     $('play').disabled = $('seek').disabled = !readyVideo() || !!recording;
@@ -201,7 +205,9 @@
     $('anchor-edit-controls').disabled = !usable;
     $('beat').disabled = $('bar').value === 'end';
     $('auto').disabled = analysing || !usable;
-    $('export').disabled = !usable || !!proposal || !formats.length || !preview.captureStream || !window.AudioContext;
+    const anchorsOutOfRange = readyVideo() && hasOutOfRangeAnchors();
+    $('export-anchor-notice').hidden = !anchorsOutOfRange;
+    $('export').disabled = !usable || anchorsOutOfRange || !!proposal || !formats.length || !preview.captureStream || !window.AudioContext;
     $('export-sync-notice').hidden = !proposal;
     const clip = readyVideo() && S.clipRange(range, video.duration);
     $('export-range').disabled = $('export').disabled || !clip;
@@ -432,6 +438,7 @@
 
   async function exportVideo(clip = {start: 0, end: video.duration}) {
     if (recording) return;
+    if (hasOutOfRangeAnchors()) throw Error('動画の範囲外にある同期点を調整してください。');
     if (proposal) throw Error('同期候補を採用または破棄してから書き出してください。');
     const selected = formats[Number($('format').value)];
     if (!selected) throw Error('このブラウザで書き出せる動画形式がありません。');
@@ -572,7 +579,7 @@
     $('exact-time').max = video.duration;
     $('exact-time').value = '0.00';
     if ((range.start ?? 0) > video.duration || (range.end ?? 0) > video.duration) range = {};
-    if (anchors.some(point => point.video > video.duration + 0.001)) {
+    if (hasOutOfRangeAnchors()) {
       status('動画の範囲外に同期点があります。対応する動画を指定するか、同期点を調整してください。', true);
     } else if (expectedVideo?.size && videoFile.size !== expectedVideo.size) {
       status('保存時と異なる動画です。同期点を確認してください。', true);
