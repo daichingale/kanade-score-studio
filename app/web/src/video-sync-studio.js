@@ -249,7 +249,7 @@
     if ([0.2, 0.27, 0.34].includes(settings.size)) $('size').value = settings.size.toFixed(2);
     if (videoInfo) {
       const matches = !videoFile || (videoInfo.name === videoFile.name && videoInfo.size === videoFile.size);
-      range = matches && S.clipRange(settings.range, readyVideo() ? video.duration : Infinity) || {};
+      range = matches && S.savedRange(settings.range, readyVideo() ? video.duration : Infinity) || {};
       $('range-loop').checked = false;
     }
     setAnchors(pointsInRange);
@@ -633,7 +633,7 @@
   $('save-session').onclick = () => {
     const info = videoFile ? {name: videoFile.name, size: videoFile.size} : expectedVideo;
     const save = {schema: S.sessionSchema, parts, partIndex: Number($('part').value), anchors,
-      settings: {...options(), range: S.clipRange(range)}, video: info};
+      settings: {...options(), range: S.savedRange(range)}, video: info};
     download(new Blob([JSON.stringify(save)], {type: 'application/json'}), '演奏動画.sync.json');
     status('楽譜と同期設定を保存しました。次回は動画も開いてください。');
   };

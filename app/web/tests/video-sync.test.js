@@ -97,3 +97,12 @@ test('editing a timestamp preserves the score position and rejects out-of-order 
   assert.throws(() => S.updateAnchorTime(points, 2, 3.001, 240, 3), /範囲/);
   assert.throws(() => S.updateAnchorTime(points, 1, NaN, 240, 3), /範囲/);
 });
+
+test('saved sync projects retain a single range marker without creating a playable clip', () => {
+  assert.deepEqual(S.savedRange({start: 0}, 3), {start: 0});
+  assert.deepEqual(S.savedRange({end: 2}, 3), {end: 2});
+  assert.deepEqual(S.savedRange({start: 0.5, end: 2}, 3), {start: 0.5, end: 2});
+  assert.equal(S.savedRange({end: 4}, 3), null);
+  assert.equal(S.savedRange({start: 2, end: 1}, 3), null);
+  assert.equal(S.clipRange(S.savedRange({end: 2}, 3), 3), null);
+});
