@@ -80,6 +80,15 @@
     return {start: range.start, end: range.end};
   }
 
+  function savedRange(range, duration = Infinity) {
+    if (!range) return null;
+    const {start, end} = range;
+    if (start !== undefined && end !== undefined) return clipRange(range, duration);
+    if (Number.isFinite(start) && start >= 0 && start <= duration) return {start};
+    if (Number.isFinite(end) && end >= 0 && end <= duration) return {end};
+    return null;
+  }
+
   function updateAnchorTime(points, index, video, endTick, duration) {
     if (!points[index]) throw Error('編集する同期点が見つかりません。');
     if (!Number.isFinite(video) || video < 0 || video > duration) {
@@ -179,5 +188,5 @@
     ], clock.offsets.at(-1), duration);
   }
 
-  return {transferKey, sessionSchema, open, clock, mapping, validateAnchors, updateAnchorTime, clipRange, audioEnvelope, suggest, floorIndex};
+  return {transferKey, sessionSchema, open, clock, mapping, validateAnchors, updateAnchorTime, clipRange, savedRange, audioEnvelope, suggest, floorIndex};
 });
