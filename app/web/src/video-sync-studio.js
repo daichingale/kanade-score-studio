@@ -15,7 +15,7 @@
     .filter((entry, i, available) => available.findIndex(item => item[2] === entry[2]) === i);
 
   let parts = [], clock, strip, mapper, anchors = [], proposal = null, videoFile, videoUrl;
-  let expectedVideo, recording, analysing = false, frame, scoreRead = 0;
+  let expectedVideo, recording, analysis, frame, scoreRead = 0;
   let range = {};
   let editingAnchor = null;
   const readyVideo = () => video.readyState >= 1 && Number.isFinite(video.duration) && video.duration > 0;
@@ -200,7 +200,7 @@
     $('anchor-form').disabled = !usable;
     $('anchor-edit-controls').disabled = !usable;
     $('beat').disabled = $('bar').value === 'end';
-    $('auto').disabled = analysing || !usable;
+    $('auto').disabled = !!analysis || !usable;
     $('export').disabled = !usable || !!proposal || !formats.length || !preview.captureStream || !window.AudioContext;
     $('export-sync-notice').hidden = !proposal;
     const clip = readyVideo() && S.clipRange(range, video.duration);
@@ -239,6 +239,7 @@
     }
     const nextClock = S.clock(nextParts[0]);
     const pointsInRange = S.validateAnchors(points, nextClock.offsets.at(-1));
+    analysis = null;
     parts = nextParts;
     clock = nextClock;
     expectedVideo = videoInfo;
@@ -385,14 +386,14 @@
     const decoder = window.OfflineAudioContext;
     if (!decoder) throw Error('このブラウザでは動画音声を解析できません。');
     if (video.duration > 900 || audioFile.size > 240 * 1024 * 1024) throw Error('自動同期は15分・240 MBまでです。同期点は手動で登録できます。');
-    analysing = true;
+    const request = analysis = {};
     syncUI();
     status('演奏音と楽譜のアタックを比較しています…');
     try {
       const audio = await new decoder(1, 1, 16000).decodeAudioData(await audioFile.arrayBuffer()).catch(() => {
         throw Error('動画の音声を解析できません。音声コーデックを確認するか、同期点を手動で登録してください。');
       });
-      if (audioFile !== videoFile || reference !== clock || recording) return;
+      if (request !== analysis || recording) return;
       const compiled = window.KanadePlayback.compile(scoreParts);
       const points = S.suggest(reference, compiled.events.map(event => event.start), S.audioEnvelope(audio), video.duration);
       if (!points) throw Error('はっきりした一致を検出できませんでした。手動で同期点を登録してください。');
@@ -401,9 +402,13 @@
       video.currentTime = points[0].video;
       status('同期点候補を表示しています。採用すると現在の同期点が置き換わります。');
       requestPaint();
+    } catch (error) {
+      if (request === analysis && !recording) throw error;
     } finally {
-      analysing = false;
-      syncUI();
+      if (request === analysis) {
+        analysis = null;
+        syncUI();
+      }
     }
   }
 
@@ -560,6 +565,7 @@
       $('range-loop').checked = false;
     }
     if (videoUrl) URL.revokeObjectURL(videoUrl);
+    analysis = null;
     videoFile = file;
     videoUrl = URL.createObjectURL(file);
     proposal = null;
