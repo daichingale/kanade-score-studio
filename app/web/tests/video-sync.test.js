@@ -97,3 +97,26 @@ test('editing a timestamp preserves the score position and rejects out-of-order 
   assert.throws(() => S.updateAnchorTime(points, 2, 3.001, 240, 3), /範囲/);
   assert.throws(() => S.updateAnchorTime(points, 1, NaN, 240, 3), /範囲/);
 });
+
+test('auto sync refines a weak coarse match before rejecting the performance', () => {
+  const clock = {
+    offsets: [0, 7000],
+    duration: 70,
+    seconds: tick => tick / 100,
+    ticks: seconds => seconds * 100,
+  };
+  const attacks = [
+    0, 93, 339, 586, 816, 887, 1017, 1220, 1400, 1619,
+    1889, 1972, 2274, 2427, 2607, 2802, 3120, 3427, 3593, 3860,
+    3954, 4025, 4095, 4414, 4718, 4933, 5125, 5432, 5688,
+  ];
+  const rate = 100, duration = 70, offset = 1.37, scale = 1.106;
+  const edges = new Float32Array(duration * rate);
+  for (const tick of attacks) edges[Math.round((offset + clock.seconds(tick) * scale) * rate)] = 1;
+  const proposal = S.suggest(clock, attacks, {edges, rate}, duration);
+  assert.ok(proposal);
+  const map = S.mapping(clock, proposal);
+  for (const tick of [0, attacks.at(-1)]) {
+    assert.ok(Math.abs(map.videoAt(tick) - (offset + clock.seconds(tick) * scale)) < 0.08);
+  }
+});

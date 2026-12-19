@@ -167,11 +167,12 @@
     for (let factor = 75; factor <= 130; factor++) {
       for (let offset = 0; offset <= limit; offset += 0.05) tryFit(offset, factor / 100);
     }
-    if (best.quality < 0.20) return null;
+    if (!Number.isFinite(best.quality)) return null;
     const coarse = best;
     for (let step = -12; step <= 12; step++) {
       for (let delta = -6; delta <= 6; delta++) tryFit(coarse.offset + step * 0.01, coarse.scale + delta * 0.002);
     }
+    if (best.quality < 0.20) return null;
     const end = Math.min(clock.duration, (duration - best.offset) / best.scale);
     return validateAnchors([
       {tick: 0, video: best.offset},
