@@ -472,10 +472,14 @@
       recorder = new MediaRecorder(stream, {mimeType: mime, videoBitsPerSecond: canvas.height >= 2160 ? 22000000 : 11000000, audioBitsPerSecond: 192000});
       const chunks = [];
       await new Promise((resolve, reject) => {
+        let completed = false;
         const abort = () => reject(signal.reason);
         const stop = () => {
           sourceVideo.pause();
-          if (recorder.state !== 'inactive') recorder.stop();
+          if (recorder.state !== 'inactive') {
+            completed = true;
+            recorder.stop();
+          }
         };
         function tick() {
           if (signal.aborted) return;
@@ -489,7 +493,10 @@
           }
         }
         recorder.ondataavailable = event => { if (event.data.size) chunks.push(event.data); };
-        recorder.onstop = resolve;
+        recorder.onstop = () => {
+          if (completed) resolve();
+          else reject(Error('書き出しが途中で停止しました。解像度を下げるか、短い区間でお試しください。'));
+        };
         recorder.onerror = event => reject(event.error || Error('録画中にエラーが発生しました。'));
         sourceVideo.onended = stop;
         sourceVideo.onerror = () => reject(Error('書き出し中に動画が停止しました。'));
