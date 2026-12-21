@@ -613,6 +613,12 @@
     setAnchors(S.validateAnchors(next, clock.offsets.at(-1)));
     status('同期点を登録しました。');
   });
+  $('anchor-edit-use-position').onclick = () => {
+    if (editingAnchor === null || recording || !readyVideo()) return;
+    video.pause();
+    $('anchor-edit-time').value = video.currentTime;
+    $('anchor-edit-error').textContent = '';
+  };
   $('anchor-edit-cancel').onclick = () => closeAnchorEditor(true);
   $('anchor-editor').onsubmit = event => {
     event.preventDefault();
