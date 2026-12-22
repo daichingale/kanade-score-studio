@@ -97,3 +97,19 @@ test('editing a timestamp preserves the score position and rejects out-of-order 
   assert.throws(() => S.updateAnchorTime(points, 2, 3.001, 240, 3), /範囲/);
   assert.throws(() => S.updateAnchorTime(points, 1, NaN, 240, 3), /範囲/);
 });
+
+test('auto sync rejects an isolated noise spike in a four-note performance', () => {
+  const score = C.createScore();
+  score.tempo = 120;
+  const clock = S.clock(score);
+  const attacks = [0, 1, 2, 3].map(beat => beat * C.TPQ);
+  const rate = 100, duration = 4;
+  const edges = new Float32Array(duration * rate);
+  edges[100] = 1;
+  assert.equal(S.suggest(clock, attacks, {edges, rate}, duration), null);
+
+  for (const tick of attacks) edges[Math.round((1 + clock.seconds(tick)) * rate)] = 1;
+  const proposal = S.suggest(clock, attacks, {edges, rate}, duration);
+  assert.ok(proposal);
+  assert.ok(Math.abs(proposal[0].video - 1) < 0.03);
+});
