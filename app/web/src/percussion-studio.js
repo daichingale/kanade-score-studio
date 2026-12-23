@@ -57,6 +57,10 @@ const sound=new window.KanadeAudio.Engine(on=>{playing=on;if(!on){position=null;
 sound.setMix(mix);
   let drumGridDen=16,drumGridPanel=null,drumHand='auto',drumTechnique='normal',drumTool='hit',drumPlaying=null,drumExporting=false,drumAbort=null,drumVideoCount='1',drumMobileFocus=true,drumPracticeOpen=false,drumPadsOpen=false,drumGridZoom='large',drumPatternLength='auto';
   const drumKitRows=window.KanadePercussion.rows('ドラムセット');
+  function notationScore(part) {
+    const staffLines = P.studioStaffLines(part);
+    return staffLines === part.staffLines ? part : {...part, staffLines};
+  }
   const drumGridRows=part=>window.KanadePercussion.rows(part.instrumentKey==='drumSet'?'ドラムセット':C.soundName(part));
   const drumPitchMatches=(p,row)=>p.step===row[0]&&p.octave===row[1]&&p.alter===0;
   // Distinguish straight note values from tuplets of the same number (e.g. 8 vs t8).
@@ -160,12 +164,12 @@ sound.setMix(mix);
         else if(pattern.route==='double')row=rows[Math.floor(index/2)%rows.length];
         else if(pattern.route==='bounce'&&rows.length>1){const cycle=2*(rows.length-1),p=index%cycle;row=rows[p<rows.length?p:cycle-p];}
         let pitches=[drumNewPitch(row,index,hand)];
-        if(pattern.route==='rock'||pattern.route==='sixteen'){
+        if(pattern.route==='rock'||pattern.route==='sixteen'||pattern.route==='snare-hat'){
           const hh=rows.find(r=>r[2]==='HI-HAT'),sn=rows.find(r=>r[2]==='SNARE'),bd=rows.find(r=>r[2]==='KICK');
           if(hh&&sn&&bd){
             const beat=Math.floor(slot.tick/C.TPQ),onset=slot.tick%C.TPQ===0;
             pitches=[drumNewPitch(hh,index,hand)];
-            if(onset)pitches.push(drumNewPitch(beat%2?sn:bd,index,beat%2?'L':'K'));
+            if(onset&&(beat%2||pattern.route!=='snare-hat'))pitches.push(drumNewPitch(beat%2?sn:bd,index,beat%2?'L':'K'));
           }
         }
         event=C.makeNote(pitches[0],spec.den);
@@ -202,7 +206,7 @@ sound.setMix(mix);
     if(drumExporting)return;
     const Audio=window.AudioContext||window.webkitAudioContext;
     if(!Audio||!window.MediaRecorder||!HTMLCanvasElement.prototype.captureStream)throw Error('このブラウザは音付き動画出力に非対応です。PC版Chrome/Edgeなどでお試しください。');
-    const original=C.copy(canonicalPart()),rows=drumGridRows(original),clip={...original,
+    const original=C.copy(notationScore(canonicalPart())),rows=drumGridRows(original),clip={...original,
       tempo:C.tempoAt(original,mi),time:C.timeAt(original,mi),measures:original.measures.slice(mi,mi+count)};
     const P=window.KanadePlayback,plan=P.region(P.compile([clip]));
     if(!plan.events.length)throw Error('書き出す音符がありません');
@@ -326,7 +330,7 @@ function renderDrumGrid(){
  $('color').textContent=score.drumColors===false?'カラー譜':'白黒譜';
  $('video').textContent=drumExporting?'動画出力を中止':'縦型動画出力';
  const rows=drumGridRows(score),slots=drumGridSlots(C.barTicks(score,mi)),spans=C.eventSpans(score,mi,false),events=new Map(spans.map(s=>[s.start,s.event]));
- $('staff').innerHTML=R.render(score,null,R.MOBILE,mi,'stroke-lab');
+ $('staff').innerHTML=R.render(notationScore(score),null,R.MOBILE,mi,'stroke-lab');
  const table=$('grid');table.replaceChildren();table.style.setProperty('--cols',String(slots.length));table.classList.toggle('compact',$('compact').checked);
  const make=(tag,txt,cls)=>{const e=document.createElement(tag);e.textContent=txt;if(cls)e.className=cls;return e;};
  table.append(make('span','打面','rowlabel'));
@@ -372,14 +376,14 @@ function wire(){
  $('new').onclick=()=>{if(confirm('編成を含めて新しい楽譜を開始しますか？')){closeBattery();batteryParts={};drillSets=[];drillIndex=0;undo=[];redo=[];score=fresh(score.instrument);mi=0;save();renderDrumGrid();}};
  $('save').onclick=()=>download(JSON.stringify({schema:'stroke-lab.project.v2',active:score.instrument,parts:batteryParts,counts:batteryCounts,drill:drillSets},null,2),'StrokeLab.json','application/json');
  $('open').onchange=()=>attempt(async()=>{const file=$('open').files[0];if(!file)return;const next=JSON.parse(await file.text());if(next.schema==='stroke-lab.project.v2'){const entries=Object.entries(next.parts||{});if(!entries.length||!next.parts[next.active]||entries.some(([name,p])=>!P.preset(name)||p.instrument!==name||p.clef!=='percussion'||C.validateScore(p).length))throw Error('プロジェクト形式が不正です');closeBattery();batteryParts=next.parts;batteryCounts={...batteryCounts,...next.counts};drillSets=cleanDrill(next.drill);drillIndex=0;score=next.parts[next.active];batteryParts=mergePart(score);undo=[];redo=[];mi=0;save();renderDrumGrid();showToast('編成を読み込みました');}else{if(next.clef!=='percussion'||!P.preset(C.soundName(next)))throw Error('対応する打楽器の楽譜を選んでください');commit(next,'読み込み完了',null,0);}patterns();$('open').value='';});
- $('xml').onclick=()=>attempt(()=>download(window.KanadeExport.musicXML(score),'StrokeLab.musicxml','application/xml'));
+ $('xml').onclick=()=>attempt(()=>download(window.KanadeExport.musicXML(notationScore(score)),'StrokeLab.musicxml','application/xml'));
  $('syncPerformance').onclick=()=>attempt(()=>{
    const parts=marching(score.instrument)?getBatteryParts():[canonicalPart()];
-   window.KanadeVideoSync.open(parts,parts.findIndex(part=>part.instrument===score.instrument));
+   window.KanadeVideoSync.open(parts.map(notationScore),parts.findIndex(part=>part.instrument===score.instrument));
  });
  $('midi').onclick=()=>attempt(()=>download(window.KanadeMIDIExport.encode([score]),'StrokeLab.mid','audio/midi'));
  $('wav').onclick=()=>attempt(async()=>{const engine=new window.KanadeAudio.Engine();const buffer=await engine.renderAudio([score],mix,m=>showToast(m));download(window.KanadeAudioExport.wave(buffer),'StrokeLab.wav','audio/wav');showToast('WAV出力完了');});
- $('print').onclick=()=>attempt(()=>{const host=$('printScore');host.innerHTML=R.render(score,null,R.PAGE,null,'print');window.print();});
+ $('print').onclick=()=>attempt(()=>{const host=$('printScore');host.innerHTML=R.render(notationScore(score),null,R.PAGE,null,'print');window.print();});
  $('video').onclick=()=>attempt(()=>{if(drumExporting)drumAbort?.abort();else return exportDrumVideo(mi,score.measures.length-mi);});
  document.addEventListener('keydown',e=>{if(/INPUT|SELECT|TEXTAREA/.test(e.target.tagName))return;if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='z'){e.preventDefault();e.shiftKey?restore(redo,undo):restore(undo,redo);}if(e.code==='Space'){e.preventDefault();play();}if(e.key==='ArrowLeft')nav(mi-1);if(e.key==='ArrowRight')nav(mi+1);});
 }

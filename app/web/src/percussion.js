@@ -16,6 +16,22 @@
   function color(name,pitch){return rows(name).find(r=>r[0]===pitch.step&&r[1]===pitch.octave&&pitch.alter===0)?.[3]||null;}
   function sticking(event){return event.pitches?.some(p=>p.sticking)?event.pitches.map(p=>p.sticking||'–').join('+'):'';}
   function cross(name,pitch){const v=voice(name,pitch);return !!v&&(v.kind==='kit'&&v.index<3||v.kind==='cymbal');}
+  function studioStaffLines(score) {
+    const fallback = score.staffLines || 5;
+    if (score.clef !== 'percussion' || score.staves?.length > 1) return fallback;
+    const pitches = new Set();
+    for (const bar of score.measures) {
+      for (const event of [...bar.events, ...(bar.voice2 || [])]) {
+        for (const pitch of [...(event.pitches || []), ...(event.graces || [])]) {
+          pitches.add(`${pitch.step}:${pitch.octave}:${pitch.alter || 0}`);
+          if (pitches.size > 1) return fallback === 1 ? 5 : fallback;
+        }
+      }
+    }
+    if (pitches.size === 1) return 1;
+    const kind = preset(score.sound || score.instrument)?.kind;
+    return kind === 'snare' || kind === 'cymbal' ? 1 : fallback;
+  }
   // Original practice patterns. Lowercase is a tap, uppercase a full stroke.
   // Prefix f = flam, d = diddle; "-" is a rest. Each token is one written slot.
   const patterns=[
@@ -66,9 +82,10 @@
     ['打面移動','around','全打面の順送り','R l r l',16,'around'],
     ['打面移動','around-reverse','全打面の往復','R l r l',16,'bounce'],
     ['打面移動','around-double','打面移動ダブル','R r L l',16,'double'],
+    ['ドラムセット','snare-hat','8ビート（スネア＋ハイハット）','r l r l r l r l',8,'snare-hat'],
     ['ドラムセット','rock','8ビート（HH＋SD＋BD）','R l r l',8,'rock'],
     ['ドラムセット','sixteen','16ビート（HH＋SD＋BD）','R l r l',16,'sixteen']
   ].map(([group,id,label,steps,grid,route='center'])=>({group,id,label,steps:steps.split(' '),grid,route}));
   const pattern=id=>patterns.find(p=>p.id===id)||null;
-  return {presets,preset,voice,rows,color,sticking,cross,patterns,pattern};
+  return {presets,preset,voice,rows,color,sticking,cross,studioStaffLines,patterns,pattern};
 });
