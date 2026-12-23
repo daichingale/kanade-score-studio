@@ -681,6 +681,16 @@
     $('anchor-edit-time').value = video.currentTime;
     $('anchor-edit-error').textContent = '';
   };
+  $('anchor-edit-preview').onclick = () => {
+    if (editingAnchor === null || recording || !readyVideo()) return;
+    const time = anchorTimeInput.valueAsNumber;
+    if (!Number.isFinite(time) || time < 0 || time > video.duration) {
+      $('anchor-edit-error').textContent = '動画の範囲内で時刻を秒で入力してください。';
+      return;
+    }
+    seek(time);
+    $('anchor-edit-error').textContent = '';
+  };
   $('anchor-edit-cancel').onclick = () => closeAnchorEditor(true);
   $('anchor-editor').onsubmit = event => {
     event.preventDefault();
