@@ -50,6 +50,26 @@ test('auto sync finds an offset and tempo scale from a non-repeating rhythm', ()
   assert.equal(S.suggest(clock, attacks, {edges: new Float32Array(edges.length), rate}, duration), null);
 });
 
+test('auto sync finds the performance after a minute of pre-roll', () => {
+  let score = C.createScore();
+  score = C.addMeasure(C.addMeasure(score));
+  score.tempo = 120;
+  const clock = S.clock(score);
+  const attacks = [0, 1, 2.75, 4.5, 5, 7.25, 10.5].map(beat => C.TPQ * beat);
+  const rate = 100;
+  const duration = 72;
+  const offset = 63.37;
+  const edges = new Float32Array(duration * rate);
+  // A few isolated sounds during setup should not beat the performance rhythm.
+  for (const time of [2, 13.5, 41]) edges[Math.round(time * rate)] = 1;
+  for (const tick of attacks) edges[Math.round((offset + clock.seconds(tick) * 1.11) * rate)] = 1;
+  const proposal = S.suggest(clock, attacks, {edges, rate}, duration);
+  assert.ok(proposal);
+  const map = S.mapping(clock, proposal);
+  assert.ok(Math.abs(map.videoAt(0) - offset) < 0.04);
+  assert.ok(Math.abs(map.videoAt(attacks.at(-1)) - (offset + 5.25 * 1.11)) < 0.06);
+});
+
 test('auto sync recovers the same attacks from mono and opposite-phase stereo', () => {
   let score = C.createScore();
   score = C.addMeasure(C.addMeasure(score));
@@ -96,4 +116,52 @@ test('editing a timestamp preserves the score position and rejects out-of-order 
   assert.throws(() => S.updateAnchorTime(points, 1, 0.95, 240, 3), /順序/);
   assert.throws(() => S.updateAnchorTime(points, 2, 3.001, 240, 3), /範囲/);
   assert.throws(() => S.updateAnchorTime(points, 1, NaN, 240, 3), /範囲/);
+});
+
+test('saved sync projects retain a single range marker without creating a playable clip', () => {
+  assert.deepEqual(S.savedRange({start: 0}, 3), {start: 0});
+  assert.deepEqual(S.savedRange({end: 2}, 3), {end: 2});
+  assert.deepEqual(S.savedRange({start: 0.5, end: 2}, 3), {start: 0.5, end: 2});
+  assert.equal(S.savedRange({end: 4}, 3), null);
+  assert.equal(S.savedRange({start: 2, end: 1}, 3), null);
+  assert.equal(S.clipRange(S.savedRange({end: 2}, 3), 3), null);
+});
+
+test('auto sync refines a weak coarse match before rejecting the performance', () => {
+  const clock = {
+    offsets: [0, 7000],
+    duration: 70,
+    seconds: tick => tick / 100,
+    ticks: seconds => seconds * 100,
+  };
+  const attacks = [
+    0, 93, 339, 586, 816, 887, 1017, 1220, 1400, 1619,
+    1889, 1972, 2274, 2427, 2607, 2802, 3120, 3427, 3593, 3860,
+    3954, 4025, 4095, 4414, 4718, 4933, 5125, 5432, 5688,
+  ];
+  const rate = 100, duration = 70, offset = 1.37, scale = 1.106;
+  const edges = new Float32Array(duration * rate);
+  for (const tick of attacks) edges[Math.round((offset + clock.seconds(tick) * scale) * rate)] = 1;
+  const proposal = S.suggest(clock, attacks, {edges, rate}, duration);
+  assert.ok(proposal);
+  const map = S.mapping(clock, proposal);
+  for (const tick of [0, attacks.at(-1)]) {
+    assert.ok(Math.abs(map.videoAt(tick) - (offset + clock.seconds(tick) * scale)) < 0.08);
+  }
+});
+
+test('auto sync rejects an isolated noise spike in a four-note performance', () => {
+  const score = C.createScore();
+  score.tempo = 120;
+  const clock = S.clock(score);
+  const attacks = [0, 1, 2, 3].map(beat => beat * C.TPQ);
+  const rate = 100, duration = 4;
+  const edges = new Float32Array(duration * rate);
+  edges[100] = 1;
+  assert.equal(S.suggest(clock, attacks, {edges, rate}, duration), null);
+
+  for (const tick of attacks) edges[Math.round((1 + clock.seconds(tick)) * rate)] = 1;
+  const proposal = S.suggest(clock, attacks, {edges, rate}, duration);
+  assert.ok(proposal);
+  assert.ok(Math.abs(proposal[0].video - 1) < 0.03);
 });

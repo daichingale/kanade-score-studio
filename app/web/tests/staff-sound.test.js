@@ -23,7 +23,7 @@ test('sound selection and written-to-sounding transposition preserve all note da
 test('MusicXML includes C clef, staff lines, transposition, unpitched positions and independent MIDI timbre',()=>{
  let s=C.withSettings(C.createScore(),{clef:'tenor',sound:'クラリネット',transposition:'bb'});s.measures[0].events=[C.makeNote({step:'C',octave:4,alter:0})];let xml=Ex.musicXML(s);
  assert.match(xml,/<sign>C<\/sign><line>4<\/line>/);assert.match(xml,/<chromatic>-2<\/chromatic>/);assert.match(xml,/<midi-program>72<\/midi-program>/);
- s=C.withSettings(s,{clef:'percussion',staffLines:1,notehead:'cross',sound:'マーチング・シンバル'});xml=Ex.musicXML(s);assert.match(xml,/<sign>percussion<\/sign>/);assert.match(xml,/<staff-lines>1<\/staff-lines>/);assert.match(xml,/<unpitched><display-step>E<\/display-step><display-octave>4/);assert.match(xml,/<notehead>x<\/notehead>/);assert.doesNotMatch(xml,/<transpose>|<pitch>/);assert.match(xml,/<midi-unpitched>43/);
+ s=C.withSettings(s,{clef:'percussion',staffLines:1,notehead:'cross',sound:'マーチング・シンバル'});xml=Ex.musicXML(s);assert.match(xml,/<sign>percussion<\/sign>/);assert.match(xml,/<staff-lines>1<\/staff-lines>/);assert.match(xml,/<unpitched><display-step>E<\/display-step><display-octave>4/);assert.match(xml,/<notehead color="#df4646">x<\/notehead>/);assert.doesNotMatch(xml,/<transpose>|<pitch>/);assert.match(xml,/<midi-unpitched>43/);
 });
 test('all sampled instrument options have local MP3 data and explicit attribution',()=>{
  const dir=path.join(__dirname,'../samples');

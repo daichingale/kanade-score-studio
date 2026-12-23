@@ -80,6 +80,15 @@
     return {start: range.start, end: range.end};
   }
 
+  function savedRange(range, duration = Infinity) {
+    if (!range) return null;
+    const {start, end} = range;
+    if (start !== undefined && end !== undefined) return clipRange(range, duration);
+    if (Number.isFinite(start) && start >= 0 && start <= duration) return {start};
+    if (Number.isFinite(end) && end >= 0 && end <= duration) return {end};
+    return null;
+  }
+
   function updateAnchorTime(points, index, video, endTick, duration) {
     if (!points[index]) throw Error('編集する同期点が見つかりません。');
     if (!Number.isFinite(video) || video < 0 || video > duration) {
@@ -145,17 +154,25 @@
     const sampled = Array.from({length: Math.ceil(edges.length / 3)}, (_, i) => edges[i * 3]).sort((a, b) => a - b);
     const ceiling = Math.max(0.035, sampled[Math.floor(sampled.length * 0.98)] || 0);
     const normalized = Float32Array.from(edges, e => Math.min(1, e / ceiling));
+    const attackWindow = 6;
     const nearby = normalized.map((value, i) => {
-      for (let delta = -6; delta <= 6; delta++) value = Math.max(value, (normalized[i + delta] || 0) * (1 - Math.abs(delta) / 9));
+      for (let delta = -attackWindow; delta <= attackWindow; delta++) value = Math.max(value, (normalized[i + delta] || 0) * (1 - Math.abs(delta) / 9));
       return value;
     });
-    const limit = Math.min(45, duration - span * 0.75);
+    const limit = Math.min(90, duration - span * 0.75);
     function fit(offset, scale) {
-      let sum = 0;
+      let sum = 0, firstMatch = Infinity, lastMatch = -Infinity;
       for (const note of notes) {
         const index = Math.round((offset + note * scale) * rate);
-        sum += (nearby[index] || 0) - ((nearby[index - 9] || 0) + (nearby[index + 9] || 0)) * 0.35;
+        const strength = nearby[index] || 0;
+        if (strength >= 0.20) {
+          firstMatch = Math.min(firstMatch, index);
+          lastMatch = Math.max(lastMatch, index);
+        }
+        sum += strength - ((nearby[index - 9] || 0) + (nearby[index + 9] || 0)) * 0.35;
       }
+      // A single audio peak may support several adjacent score notes.
+      if (lastMatch - firstMatch <= 2 * attackWindow) return 0;
       return sum / notes.length;
     }
     let best = {quality: -Infinity};
@@ -167,11 +184,12 @@
     for (let factor = 75; factor <= 130; factor++) {
       for (let offset = 0; offset <= limit; offset += 0.05) tryFit(offset, factor / 100);
     }
-    if (best.quality < 0.20) return null;
+    if (!Number.isFinite(best.quality)) return null;
     const coarse = best;
     for (let step = -12; step <= 12; step++) {
       for (let delta = -6; delta <= 6; delta++) tryFit(coarse.offset + step * 0.01, coarse.scale + delta * 0.002);
     }
+    if (best.quality < 0.20) return null;
     const end = Math.min(clock.duration, (duration - best.offset) / best.scale);
     return validateAnchors([
       {tick: 0, video: best.offset},
@@ -179,5 +197,5 @@
     ], clock.offsets.at(-1), duration);
   }
 
-  return {transferKey, sessionSchema, open, clock, mapping, validateAnchors, updateAnchorTime, clipRange, audioEnvelope, suggest, floorIndex};
+  return {transferKey, sessionSchema, open, clock, mapping, validateAnchors, updateAnchorTime, clipRange, savedRange, audioEnvelope, suggest, floorIndex};
 });

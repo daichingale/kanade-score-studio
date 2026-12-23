@@ -15,8 +15,9 @@
     .filter((entry, i, available) => available.findIndex(item => item[2] === entry[2]) === i);
 
   let parts = [], clock, strip, mapper, anchors = [], proposal = null, videoFile, videoUrl;
-  let expectedVideo, recording, analysing = false, frame, scoreRead = 0;
+  let expectedVideo, recording, analysis, frame, scoreRead = 0;
   let range = {};
+  let anchorsBeforeDelete = null;
   let editingAnchor = null;
   const readyVideo = () => video.readyState >= 1 && Number.isFinite(video.duration) && video.duration > 0;
   const status = (message, error = false) => {
@@ -192,6 +193,10 @@
     return `${Math.floor(digits / 6000)}:${String(Math.floor(digits / 100) % 60).padStart(2, '0')}.${String(digits % 100).padStart(2, '0')}`;
   }
 
+  function hasOutOfRangeAnchors() {
+    return anchors.some(point => point.video > video.duration + 0.001);
+  }
+
   function syncUI() {
     const usable = readyVideo() && !!strip && !recording;
     $('play').disabled = $('seek').disabled = !readyVideo() || !!recording;
@@ -199,9 +204,13 @@
     $('range-tools').disabled = $('play').disabled;
     $('anchor-form').disabled = !usable;
     $('anchor-edit-controls').disabled = !usable;
+    $('undo-anchor-delete').hidden = anchorsBeforeDelete === null;
+    $('undo-anchor-delete').disabled = !!recording;
     $('beat').disabled = $('bar').value === 'end';
-    $('auto').disabled = analysing || !usable;
-    $('export').disabled = !usable || !!proposal || !formats.length || !preview.captureStream || !window.AudioContext;
+    $('auto').disabled = !!analysis || !usable;
+    const anchorsOutOfRange = readyVideo() && hasOutOfRangeAnchors();
+    $('export-anchor-notice').hidden = !anchorsOutOfRange;
+    $('export').disabled = !usable || anchorsOutOfRange || !!proposal || !formats.length || !preview.captureStream || !window.AudioContext;
     $('export-sync-notice').hidden = !proposal;
     const clip = readyVideo() && S.clipRange(range, video.duration);
     $('export-range').disabled = $('export').disabled || !clip;
@@ -239,6 +248,7 @@
     }
     const nextClock = S.clock(nextParts[0]);
     const pointsInRange = S.validateAnchors(points, nextClock.offsets.at(-1));
+    analysis = null;
     parts = nextParts;
     clock = nextClock;
     expectedVideo = videoInfo;
@@ -249,7 +259,7 @@
     if ([0.2, 0.27, 0.34].includes(settings.size)) $('size').value = settings.size.toFixed(2);
     if (videoInfo) {
       const matches = !videoFile || (videoInfo.name === videoFile.name && videoInfo.size === videoFile.size);
-      range = matches && S.clipRange(settings.range, readyVideo() ? video.duration : Infinity) || {};
+      range = matches && S.savedRange(settings.range, readyVideo() ? video.duration : Infinity) || {};
       $('range-loop').checked = false;
     }
     setAnchors(pointsInRange);
@@ -297,7 +307,8 @@
     await video.play();
   }
 
-  function setAnchors(points) {
+  function setAnchors(points, beforeDelete = null) {
+    anchorsBeforeDelete = beforeDelete;
     closeAnchorEditor();
     anchors = points;
     mapper = S.mapping(clock, anchors);
@@ -338,7 +349,11 @@
       remove.type = 'button';
       remove.textContent = '削除';
       remove.setAttribute('aria-label', `${label}の同期点を削除`);
-      remove.onclick = () => setAnchors(anchors.filter((_, i) => i !== index));
+      remove.onclick = () => {
+        setAnchors(anchors.filter((_, i) => i !== index), anchors);
+        $('undo-anchor-delete').focus();
+        status('同期点を削除しました。');
+      };
       li.append(jump, edit, remove);
       return li;
     });
@@ -385,25 +400,28 @@
     const decoder = window.OfflineAudioContext;
     if (!decoder) throw Error('このブラウザでは動画音声を解析できません。');
     if (video.duration > 900 || audioFile.size > 240 * 1024 * 1024) throw Error('自動同期は15分・240 MBまでです。同期点は手動で登録できます。');
-    analysing = true;
+    const request = analysis = {};
     syncUI();
     status('演奏音と楽譜のアタックを比較しています…');
     try {
       const audio = await new decoder(1, 1, 16000).decodeAudioData(await audioFile.arrayBuffer()).catch(() => {
         throw Error('動画の音声を解析できません。音声コーデックを確認するか、同期点を手動で登録してください。');
       });
-      if (audioFile !== videoFile || reference !== clock || recording) return;
+      if (request !== analysis || recording) return;
       const compiled = window.KanadePlayback.compile(scoreParts);
       const points = S.suggest(reference, compiled.events.map(event => event.start), S.audioEnvelope(audio), video.duration);
       if (!points) throw Error('はっきりした一致を検出できませんでした。手動で同期点を登録してください。');
       proposal = {points, map: S.mapping(reference, points)};
       $('proposal-text').textContent = `曲頭の推定 ${timeLabel(points[0].video)}。プレビューしてから採用できます。`;
-      video.currentTime = points[0].video;
+      seek(points[0].video);
       status('同期点候補を表示しています。採用すると現在の同期点が置き換わります。');
-      requestPaint();
+    } catch (error) {
+      if (request === analysis && !recording) throw error;
     } finally {
-      analysing = false;
-      syncUI();
+      if (request === analysis) {
+        analysis = null;
+        syncUI();
+      }
     }
   }
 
@@ -430,14 +448,31 @@
     });
   }
 
+  async function waitForExportPreparation(pending, signal) {
+    let timeout, cancel;
+    const interrupted = new Promise((_, reject) => {
+      cancel = () => reject(signal.reason);
+      signal.addEventListener('abort', cancel, {once: true});
+      timeout = setTimeout(() => reject(Error('書き出しの準備がタイムアウトしました。もう一度お試しください。')), 15000);
+      if (signal.aborted) cancel();
+    });
+    try {
+      return await Promise.race([pending, interrupted]);
+    } finally {
+      clearTimeout(timeout);
+      signal.removeEventListener('abort', cancel);
+    }
+  }
+
   async function exportVideo(clip = {start: 0, end: video.duration}) {
     if (recording) return;
+    if (hasOutOfRangeAnchors()) throw Error('動画の範囲外にある同期点を調整してください。');
     if (proposal) throw Error('同期候補を採用または破棄してから書き出してください。');
     const selected = formats[Number($('format').value)];
     if (!selected) throw Error('このブラウザで書き出せる動画形式がありません。');
     const [mime, label, ext] = selected, fps = Number($('fps').value);
     const map = mapper, model = strip, settings = options();
-    const audio = new AudioContext(), resumeAudio = audio.resume();
+    const audio = new AudioContext();
     const controller = recording = new AbortController(), {signal} = controller;
     const sourceVideo = document.createElement('video');
     sourceVideo.playsInline = true;
@@ -453,7 +488,7 @@
     };
     document.addEventListener('visibilitychange', hidden);
     try {
-      await resumeAudio;
+      await waitForExportPreparation(audio.resume(), signal);
       await waitForMedia(sourceVideo, signal);
       if (clip.start > 0) await waitForMedia(sourceVideo, signal, clip.start);
       const canvas = document.createElement('canvas');
@@ -462,7 +497,8 @@
       const target = canvas.getContext('2d', {alpha: false});
       const paint = () => draw(target, sourceVideo, model, map, settings);
       const [first, end] = paint();
-      await Promise.all(model.bars.slice(first, end).map((_, i) => model.get(first + i).ready));
+      const barsReady = Promise.all(model.bars.slice(first, end).map((_, i) => model.get(first + i).ready));
+      await waitForExportPreparation(barsReady, signal);
       signal.throwIfAborted();
       paint();
       canvasStream = canvas.captureStream(fps);
@@ -472,10 +508,14 @@
       recorder = new MediaRecorder(stream, {mimeType: mime, videoBitsPerSecond: canvas.height >= 2160 ? 22000000 : 11000000, audioBitsPerSecond: 192000});
       const chunks = [];
       await new Promise((resolve, reject) => {
+        let completed = false;
         const abort = () => reject(signal.reason);
         const stop = () => {
           sourceVideo.pause();
-          if (recorder.state !== 'inactive') recorder.stop();
+          if (recorder.state !== 'inactive') {
+            completed = true;
+            recorder.stop();
+          }
         };
         function tick() {
           if (signal.aborted) return;
@@ -489,7 +529,10 @@
           }
         }
         recorder.ondataavailable = event => { if (event.data.size) chunks.push(event.data); };
-        recorder.onstop = resolve;
+        recorder.onstop = () => {
+          if (completed) resolve();
+          else reject(Error('書き出しが途中で停止しました。解像度を下げるか、短い区間でお試しください。'));
+        };
         recorder.onerror = event => reject(event.error || Error('録画中にエラーが発生しました。'));
         sourceVideo.onended = stop;
         sourceVideo.onerror = () => reject(Error('書き出し中に動画が停止しました。'));
@@ -554,12 +597,14 @@
     if (!file) return;
     video.pause();
     closeAnchorEditor();
+    anchorsBeforeDelete = null;
     const old = videoFile || expectedVideo;
     if (!old || file.name !== old.name || file.size !== old.size) {
       range = {};
       $('range-loop').checked = false;
     }
     if (videoUrl) URL.revokeObjectURL(videoUrl);
+    analysis = null;
     videoFile = file;
     videoUrl = URL.createObjectURL(file);
     proposal = null;
@@ -572,7 +617,7 @@
     $('exact-time').max = video.duration;
     $('exact-time').value = '0.00';
     if ((range.start ?? 0) > video.duration || (range.end ?? 0) > video.duration) range = {};
-    if (anchors.some(point => point.video > video.duration + 0.001)) {
+    if (hasOutOfRangeAnchors()) {
       status('動画の範囲外に同期点があります。対応する動画を指定するか、同期点を調整してください。', true);
     } else if (expectedVideo?.size && videoFile.size !== expectedVideo.size) {
       status('保存時と異なる動画です。同期点を確認してください。', true);
@@ -613,11 +658,34 @@
     setAnchors(S.validateAnchors(next, clock.offsets.at(-1)));
     status('同期点を登録しました。');
   });
+  const anchorTimeInput = $('anchor-edit-time');
+  for (const button of document.querySelectorAll('[data-anchor-nudge]')) {
+    button.onclick = () => {
+      if (editingAnchor === null || recording || !readyVideo()) return;
+      const time = Number.isFinite(anchorTimeInput.valueAsNumber)
+        ? anchorTimeInput.valueAsNumber : anchors[editingAnchor].video;
+      const adjusted = Number((time + Number(button.dataset.anchorNudge)).toFixed(9));
+      anchorTimeInput.value = Math.max(0, Math.min(video.duration, adjusted));
+      $('anchor-edit-error').textContent = '';
+    };
+  }
+  $('undo-anchor-delete').onclick = () => {
+    if (!anchorsBeforeDelete || recording) return;
+    setAnchors(anchorsBeforeDelete);
+    $('anchors').querySelector('button[data-edit-anchor]:enabled')?.focus();
+    status('削除した同期点を復元しました。');
+  };
+  $('anchor-edit-use-position').onclick = () => {
+    if (editingAnchor === null || recording || !readyVideo()) return;
+    video.pause();
+    $('anchor-edit-time').value = video.currentTime;
+    $('anchor-edit-error').textContent = '';
+  };
   $('anchor-edit-cancel').onclick = () => closeAnchorEditor(true);
   $('anchor-editor').onsubmit = event => {
     event.preventDefault();
     if (editingAnchor === null || recording || !readyVideo()) return;
-    const index = editingAnchor, time = $('anchor-edit-time').valueAsNumber;
+    const index = editingAnchor, time = anchorTimeInput.valueAsNumber;
     try {
       setAnchors(S.updateAnchorTime(anchors, index, time, clock.offsets.at(-1), video.duration));
       seek(time);
@@ -633,7 +701,7 @@
   $('save-session').onclick = () => {
     const info = videoFile ? {name: videoFile.name, size: videoFile.size} : expectedVideo;
     const save = {schema: S.sessionSchema, parts, partIndex: Number($('part').value), anchors,
-      settings: {...options(), range: S.clipRange(range)}, video: info};
+      settings: {...options(), range: S.savedRange(range)}, video: info};
     download(new Blob([JSON.stringify(save)], {type: 'application/json'}), '演奏動画.sync.json');
     status('楽譜と同期設定を保存しました。次回は動画も開いてください。');
   };

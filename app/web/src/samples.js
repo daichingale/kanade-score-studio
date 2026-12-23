@@ -81,6 +81,7 @@
    return pending;
   }
   async prepare(ctx,name,midis){
+   if(root.KanadePercussion?.preset(name))return null;
    await ready();
    if(installed.has(name)){
     const key='user:'+name;
