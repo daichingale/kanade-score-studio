@@ -46,6 +46,7 @@
     .anchors li { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 4px; }
     .anchors button { text-align: left; }
     #anchor-editor input { width: 100px; }
+    .anchor-nudges button { min-height: 44px; }
     #status { min-height: 1.4em; }
     [hidden] { display: none !important; }
     @media (max-width: 760px) { main { grid-template-columns: 1fr; } .panel { padding: 10px; } }
@@ -130,11 +131,19 @@
           <button type="button" id="apply-proposal">採用</button><button type="button" id="discard-proposal">破棄</button>
         </div>
         <ul id="anchors" class="anchors" aria-label="登録済みの同期点"></ul>
+        <button type="button" id="undo-anchor-delete" hidden>同期点の削除を取り消す</button>
         <form id="anchor-editor" hidden novalidate>
           <fieldset id="anchor-edit-controls">
             <legend id="anchor-edit-label">同期点の時刻を編集</legend>
             <div class="row">
               <label>動画時刻（秒） <input id="anchor-edit-time" type="number" min="0" step="any" inputmode="decimal" required></label>
+            </div>
+            <div class="row anchor-nudges" role="group" aria-label="同期点の時刻を微調整">
+              <button type="button" data-anchor-nudge="-0.05">−0.05秒</button>
+              <button type="button" data-anchor-nudge="0.05">＋0.05秒</button>
+            </div>
+            <div class="row">
+              <button type="button" id="anchor-edit-use-position">現在位置を使う</button>
               <button type="submit" class="primary">保存</button>
               <button type="button" id="anchor-edit-cancel">キャンセル</button>
             </div>
@@ -155,6 +164,7 @@
         </div>
         <button type="button" class="primary" id="export" disabled>演奏音付き動画を書き出す</button>
         <button type="button" id="export-range" disabled>指定区間だけを書き出す</button>
+        <p id="export-anchor-notice" class="muted" role="status" hidden>動画の範囲外にある同期点を調整すると、書き出せます。</p>
         <p id="export-sync-notice" class="muted" role="status" hidden>同期候補を採用または破棄すると、書き出せます。</p>
         <button type="button" id="cancel-export" hidden>書き出しを中止</button>
         <progress id="export-progress" hidden aria-label="書き出しの進み具合" max="1" value="0"></progress>

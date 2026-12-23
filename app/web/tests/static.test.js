@@ -3,8 +3,11 @@ const home=path.join(__dirname,'../');
 const html=fs.readFileSync(path.join(home,'index.html'),'utf8');
 const app=fs.readFileSync(path.join(home,'src/app.js'),'utf8');
 test('all static UI IDs used by JS are declared exactly once',()=>{
- const ids=[...html.matchAll(/\bid="([A-Za-z0-9_-]+)"/g)].map(m=>m[1]);
- assert.equal(new Set(ids).size,ids.length,'duplicate id in index.html');
+ const ids=[
+   ...Array.from(html.matchAll(/\bid="([A-Za-z0-9_-]+)"/g),match=>match[1]),
+   ...Array.from(app.matchAll(/\.id\s*=\s*'([A-Za-z0-9_-]+)'/g),match=>match[1]),
+ ];
+ assert.equal(new Set(ids).size,ids.length,'duplicate static or dynamically assigned UI ID');
  for(const [,id] of app.matchAll(/\$\('([A-Za-z0-9_-]+)'\)/g))
    assert.ok(ids.includes(id),`missing element #${id}`);
 });
