@@ -412,7 +412,9 @@
       const points = S.suggest(reference, compiled.events.map(event => event.start), S.audioEnvelope(audio), video.duration);
       if (!points) throw Error('はっきりした一致を検出できませんでした。手動で同期点を登録してください。');
       proposal = {points, map: S.mapping(reference, points)};
-      $('proposal-text').textContent = `曲頭の推定 ${timeLabel(points[0].video)}。プレビューしてから採用できます。`;
+      $('proposal-text').textContent = points[0].tick > 0
+        ? '動画の冒頭から同期できます。プレビューしてから採用できます。'
+        : `曲頭の推定 ${timeLabel(points[0].video)}。プレビューしてから採用できます。`;
       seek(points[0].video);
       status('同期点候補を表示しています。採用すると現在の同期点が置き換わります。');
     } catch (error) {
