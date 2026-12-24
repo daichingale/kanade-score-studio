@@ -165,3 +165,19 @@ test('auto sync rejects an isolated noise spike in a four-note performance', () 
   assert.ok(proposal);
   assert.ok(Math.abs(proposal[0].video - 1) < 0.03);
 });
+
+test('auto sync can align a recording that starts inside the opening rests', () => {
+  const score = C.addMeasure(C.addMeasure(C.createScore()));
+  score.tempo = 120;
+  const clock = S.clock(score);
+  const attacks = [2, 2.5, 3.75, 5.5, 7.25, 9].map(beat => beat * C.TPQ);
+  const rate = 100, duration = 5, offset = -0.6;
+  const edges = new Float32Array(duration * rate);
+  for (const tick of attacks) edges[Math.round((offset + clock.seconds(tick)) * rate)] = 1;
+  const proposal = S.suggest(clock, attacks, {edges, rate}, duration);
+  assert.ok(proposal);
+  assert.equal(proposal[0].video, 0);
+  assert.ok(Math.abs(clock.seconds(proposal[0].tick) + offset) < 0.04);
+  const map = S.mapping(clock, proposal);
+  for (const tick of attacks) assert.ok(Math.abs(map.videoAt(tick) - (offset + clock.seconds(tick))) < 0.05);
+});

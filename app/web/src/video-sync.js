@@ -159,7 +159,9 @@
       for (let delta = -attackWindow; delta <= attackWindow; delta++) value = Math.max(value, (normalized[i + delta] || 0) * (1 - Math.abs(delta) / 9));
       return value;
     });
-    const limit = Math.min(90, duration - span * 0.75);
+    const maxOffset = 90;
+    const firstAttack = sounding[0];
+    const limit = Math.min(maxOffset, duration - span * 0.75);
     function fit(offset, scale) {
       let sum = 0, firstMatch = Infinity, lastMatch = -Infinity;
       for (const note of notes) {
@@ -177,12 +179,14 @@
     }
     let best = {quality: -Infinity};
     function tryFit(offset, scale) {
-      if (offset < 0 || offset > limit || scale < 0.75 || scale > 1.3 || offset + sounding.at(-1) * scale > duration) return;
+      if (offset < -maxOffset || offset + firstAttack * scale < 0 || offset > limit || scale < 0.75 || scale > 1.3 || offset + sounding.at(-1) * scale > duration) return;
       const quality = fit(offset, scale);
       if (quality > best.quality) best = {quality, offset, scale};
     }
     for (let factor = 75; factor <= 130; factor++) {
-      for (let offset = 0; offset <= limit; offset += 0.05) tryFit(offset, factor / 100);
+      const scale = factor / 100;
+      const firstOffsetStep = Math.ceil(-Math.min(maxOffset, firstAttack * scale) * 20);
+      for (let step = firstOffsetStep; step / 20 <= limit; step++) tryFit(step / 20, scale);
     }
     if (!Number.isFinite(best.quality)) return null;
     const coarse = best;
@@ -190,9 +194,10 @@
       for (let delta = -6; delta <= 6; delta++) tryFit(coarse.offset + step * 0.01, coarse.scale + delta * 0.002);
     }
     if (best.quality < 0.20) return null;
+    const start = Math.max(0, -best.offset / best.scale);
     const end = Math.min(clock.duration, (duration - best.offset) / best.scale);
     return validateAnchors([
-      {tick: 0, video: best.offset},
+      {tick: clock.ticks(start), video: Math.max(0, best.offset)},
       {tick: Math.min(clock.offsets.at(-1), clock.ticks(end)), video: Math.min(duration, best.offset + end * best.scale)},
     ], clock.offsets.at(-1), duration);
   }
