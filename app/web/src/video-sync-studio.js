@@ -396,7 +396,12 @@
   }
 
   async function suggest() {
-    const audioFile = videoFile, reference = clock, scoreParts = parts;
+    const audioFile = videoFile, reference = clock;
+    const compiled = window.KanadePlayback.compile(parts);
+    const attacks = compiled.events.map(event => event.start);
+    if (!S.syncAttacks(reference, attacks)) {
+      throw Error('自動同期には1秒以上にわたる4か所以上の発音が必要です。同期点は手動で登録できます。');
+    }
     const decoder = window.OfflineAudioContext;
     if (!decoder) throw Error('このブラウザでは動画音声を解析できません。');
     if (video.duration > 900 || audioFile.size > 240 * 1024 * 1024) throw Error('自動同期は15分・240 MBまでです。同期点は手動で登録できます。');
@@ -408,8 +413,7 @@
         throw Error('動画の音声を解析できません。音声コーデックを確認するか、同期点を手動で登録してください。');
       });
       if (request !== analysis || recording) return;
-      const compiled = window.KanadePlayback.compile(scoreParts);
-      const points = S.suggest(reference, compiled.events.map(event => event.start), S.audioEnvelope(audio), video.duration);
+      const points = S.suggest(reference, attacks, S.audioEnvelope(audio), video.duration);
       if (!points) throw Error('はっきりした一致を検出できませんでした。手動で同期点を登録してください。');
       proposal = {points, map: S.mapping(reference, points)};
       $('proposal-text').textContent = points[0].tick > 0
