@@ -181,3 +181,14 @@ test('auto sync can align a recording that starts inside the opening rests', () 
   const map = S.mapping(clock, proposal);
   for (const tick of attacks) assert.ok(Math.abs(map.videoAt(tick) - (offset + clock.seconds(tick))) < 0.05);
 });
+
+test('auto sync preflight counts distinct attack times across at least one second', () => {
+  const score = C.createScore();
+  score.tempo = 120;
+  const clock = S.clock(score);
+  const ticks = beats => beats.map(beat => beat * C.TPQ);
+  assert.equal(S.syncAttacks(clock, []), null);
+  assert.equal(S.syncAttacks(clock, ticks([0, 0, 1, 2])), null);
+  assert.equal(S.syncAttacks(clock, ticks([0, 0.5, 1, 1.5])), null);
+  assert.deepEqual(S.syncAttacks(clock, ticks([2, 0, 1, 0.5, 1])), [0, 0.25, 0.5, 1]);
+});

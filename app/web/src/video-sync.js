@@ -144,11 +144,16 @@
     return {edges, rate: audio.sampleRate / hop};
   }
 
-  function suggest(clock, attacks, envelope, duration) {
-    const {edges, rate} = envelope;
+  function syncAttacks(clock, attacks) {
     const sounding = [...new Set(attacks.map(tick => Math.round(clock.seconds(tick) * 100) / 100))].sort((a, b) => a - b);
+    return sounding.length >= 4 && sounding.at(-1) - sounding[0] >= 1 ? sounding : null;
+  }
+
+  function suggest(clock, attacks, envelope, duration) {
+    const sounding = syncAttacks(clock, attacks);
+    if (!sounding) return null;
+    const {edges, rate} = envelope;
     const span = sounding.at(-1) - sounding[0];
-    if (sounding.length < 4 || !(span >= 1)) return null;
     const sampleCount = Math.min(96, sounding.length);
     const notes = Array.from({length: sampleCount}, (_, i) => sounding[Math.round(i * (sounding.length - 1) / (sampleCount - 1))]);
     const sampled = Array.from({length: Math.ceil(edges.length / 3)}, (_, i) => edges[i * 3]).sort((a, b) => a - b);
@@ -202,5 +207,5 @@
     ], clock.offsets.at(-1), duration);
   }
 
-  return {transferKey, sessionSchema, open, clock, mapping, validateAnchors, updateAnchorTime, clipRange, savedRange, audioEnvelope, suggest, floorIndex};
+  return {transferKey, sessionSchema, open, clock, mapping, validateAnchors, updateAnchorTime, clipRange, savedRange, audioEnvelope, syncAttacks, suggest, floorIndex};
 });
