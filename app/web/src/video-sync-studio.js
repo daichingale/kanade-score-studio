@@ -90,7 +90,7 @@
         requestPaint();
       }).catch(error => {
         entry.error = error;
-        status(error.message, true);
+        if (!recording) status(error.message, true);
       });
       cache.set(i, entry);
       return entry;
@@ -118,10 +118,16 @@
       return [first, end];
     }
 
-    return {height, offsets, bars, get, position, visible};
+    function clearFailed() {
+      for (const [index, entry] of cache) {
+        if (entry.error) cache.delete(index);
+      }
+    }
+
+    return {height, offsets, bars, get, position, visible, clearFailed};
   }
 
-  function overlay(target, w, h, model, map, time, band, placement) {
+  function overlay(target, w, h, model, map, time, band, {placement, exporting}) {
     const {height, bars, get, position, visible} = model;
     const y = placement === 'top' ? 0 : h - band, scale = band / height;
     const pos = position(map.tickAt(time));
@@ -136,6 +142,10 @@
     for (let i = first; i < end; i++) {
       const bar = bars[i], entry = get(i);
       const x = (bar.left - start) * scale, width = bar.width * scale;
+      if (exporting && entry.error) {
+        target.restore();
+        throw Error('楽譜の描画に失敗したため、書き出しを中止しました。もう一度お試しください。', {cause: entry.error});
+      }
       if (entry.image) target.drawImage(entry.image, x, y, width, band);
       if (!entry.active || i !== pos.mi || !pos.active) continue;
       const clips = new Set(entry.notes.filter(n => n.tick <= pos.local && pos.local < n.end).map(n => n.x));
@@ -167,7 +177,7 @@
       const top = model && options.placement === 'top' ? band : 0;
       target.drawImage(media, (w - mw) / 2, top + (available - mh) / 2, mw, mh);
     }
-    if (model) return overlay(target, w, h, model, map, media.currentTime, band, options.placement);
+    if (model) return overlay(target, w, h, model, map, media.currentTime, band, options);
   }
 
   function options() {
@@ -477,7 +487,7 @@
     const selected = formats[Number($('format').value)];
     if (!selected) throw Error('このブラウザで書き出せる動画形式がありません。');
     const [mime, label, ext] = selected, fps = Number($('fps').value);
-    const map = mapper, model = strip, settings = options();
+    const map = mapper, model = strip, settings = {...options(), exporting: true};
     const audio = new AudioContext();
     const controller = recording = new AbortController(), {signal} = controller;
     const sourceVideo = document.createElement('video');
@@ -494,6 +504,7 @@
     };
     document.addEventListener('visibilitychange', hidden);
     try {
+      model.clearFailed();
       await waitForExportPreparation(audio.resume(), signal);
       await waitForMedia(sourceVideo, signal);
       if (clip.start > 0) await waitForMedia(sourceVideo, signal, clip.start);
