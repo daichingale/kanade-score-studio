@@ -16,7 +16,7 @@
 
   let parts = [], clock, strip, mapper, anchors = [], proposal = null, videoFile, videoUrl;
   let expectedVideo, recording, analysis, frame, scoreRead = 0;
-  let range = {};
+  let range = {}, loadingScore = false;
   let anchorsBeforeDelete = null;
   let editingAnchor = null;
   const readyVideo = () => video.readyState >= 1 && Number.isFinite(video.duration) && video.duration > 0;
@@ -220,7 +220,7 @@
     $('auto').disabled = !!analysis || !usable;
     const anchorsOutOfRange = readyVideo() && hasOutOfRangeAnchors();
     $('export-anchor-notice').hidden = !anchorsOutOfRange;
-    $('export').disabled = !usable || anchorsOutOfRange || !!proposal || !formats.length || !preview.captureStream || !window.AudioContext;
+    $('export').disabled = !usable || loadingScore || anchorsOutOfRange || !!proposal || !formats.length || !preview.captureStream || !window.AudioContext;
     $('export-sync-notice').hidden = !proposal;
     const clip = readyVideo() && S.clipRange(range, video.duration);
     $('export-range').disabled = $('export').disabled || !clip;
@@ -481,7 +481,7 @@
   }
 
   async function exportVideo(clip = {start: 0, end: video.duration}) {
-    if (recording) return;
+    if (recording || loadingScore) return;
     if (hasOutOfRangeAnchors()) throw Error('動画の範囲外にある同期点を調整してください。');
     if (proposal) throw Error('同期候補を採用または破棄してから書き出してください。');
     const selected = formats[Number($('format').value)];
@@ -606,7 +606,21 @@
   $('score-file').onchange = run(async () => {
     const input = $('score-file'), file = input.files[0];
     input.value = '';
-    if (file) await readScore(file, ++scoreRead);
+    if (!file || recording) return;
+    const version = ++scoreRead;
+    loadingScore = true;
+    status('楽譜を読み込んでいます…');
+    syncUI();
+    try {
+      await readScore(file, version);
+    } catch (error) {
+      if (version === scoreRead) throw error;
+    } finally {
+      if (version === scoreRead) {
+        loadingScore = false;
+        syncUI();
+      }
+    }
   });
   $('video-file').onchange = run(() => {
     const input = $('video-file'), file = input.files[0];
