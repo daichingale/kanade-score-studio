@@ -78,6 +78,7 @@
         <label class="file">楽譜・同期設定を開く<input id="score-file" type="file" accept=".json,.xml,.musicxml,.mxl,.mid,.midi,.pdf"></label>
       </div>
       <p class="muted" id="sources">動画と楽譜を開いてください。</p>
+      <p class="error" id="video-mismatch" role="status" hidden></p>
       <div class="preview"><canvas id="preview" width="960" height="540" aria-label="演奏動画とスクロール楽譜"></canvas></div>
       <video id="video" playsinline preload="metadata" hidden></video>
       <div class="row">

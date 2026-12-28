@@ -207,6 +207,10 @@
     return anchors.some(point => point.video > video.duration + 0.001);
   }
 
+  function sameVideoFile(a, b) {
+    return a.name === b.name && a.size === b.size;
+  }
+
   function syncUI() {
     const usable = readyVideo() && !!strip && !recording;
     $('play').disabled = $('seek').disabled = !readyVideo() || !!recording;
@@ -235,6 +239,12 @@
     $('cancel-export').hidden = $('export-progress').hidden = !recording;
     $('sources').textContent = [videoFile?.name || expectedVideo?.name && `再指定してください → ${expectedVideo.name}`,
       parts[0]?.title].filter(Boolean).join('  /  ') || '動画と楽譜を開いてください。';
+    const mismatch = $('video-mismatch');
+    const warning = expectedVideo && videoFile && !sameVideoFile(expectedVideo, videoFile)
+      ? `保存時の動画（${expectedVideo.name || 'ファイル名不明'}）と名前またはサイズが異なります。同期点を確認してください。`
+      : '';
+    if (mismatch.textContent !== warning) mismatch.textContent = warning;
+    mismatch.hidden = !warning;
     $('play').textContent = video.paused ? '再生' : '一時停止';
     for (const button of $('anchors').querySelectorAll('button')) {
       const time = button.dataset.videoTime;
@@ -268,7 +278,7 @@
     if (settings.placement === 'top' || settings.placement === 'bottom') $('placement').value = settings.placement;
     if ([0.2, 0.27, 0.34].includes(settings.size)) $('size').value = settings.size.toFixed(2);
     if (videoInfo) {
-      const matches = !videoFile || (videoInfo.name === videoFile.name && videoInfo.size === videoFile.size);
+      const matches = !videoFile || sameVideoFile(videoInfo, videoFile);
       range = matches && S.savedRange(settings.range, readyVideo() ? video.duration : Infinity) || {};
       $('range-loop').checked = false;
     }
@@ -630,7 +640,7 @@
     closeAnchorEditor();
     anchorsBeforeDelete = null;
     const old = videoFile || expectedVideo;
-    if (!old || file.name !== old.name || file.size !== old.size) {
+    if (!old || !sameVideoFile(file, old)) {
       range = {};
       $('range-loop').checked = false;
     }
@@ -650,8 +660,6 @@
     if ((range.start ?? 0) > video.duration || (range.end ?? 0) > video.duration) range = {};
     if (hasOutOfRangeAnchors()) {
       status('動画の範囲外に同期点があります。対応する動画を指定するか、同期点を調整してください。', true);
-    } else if (expectedVideo?.size && videoFile.size !== expectedVideo.size) {
-      status('保存時と異なる動画です。同期点を確認してください。', true);
     } else status('動画を読み込みました。');
     syncUI();
     requestPaint();
