@@ -165,7 +165,8 @@
   setFragment();showInvite();tools();clearTimeout(timer);poll();
  }
  async function join(link,name){
-  const url=new URL(link,location.href);if(url.origin!==new URL(server).origin)throw Error('Kanadeの招待リンクを貼り付けてください');
+  const url=new URL(link,location.href),legacy=server===CLOUD&&url.origin==='https://kanade-score-studio.versionthree.chatgpt.site'&&['/','/index.html'].includes(url.pathname);
+  if(url.username||url.password||(!legacy&&url.origin!==new URL(server).origin))throw Error('Kanadeの招待リンクを貼り付けてください');
   const params=new URLSearchParams(url.hash.slice(1)),id=params.get('room'),key=params.get('key');if(!/^[a-zA-Z0-9-]{1,80}$/.test(id||'')||!/^[A-Za-z0-9_-]{43}$/.test(key||''))throw Error('招待リンクを確認してください');
   const data=await request('/'+id+'?revision=-1',{headers:{Authorization:'Bearer '+key}});enter({...data,id,key},name,true);
   const panel=$('collabPanel');
