@@ -2,7 +2,7 @@
 (function(root){
  'use strict';
  const C=root.KanadeCore,S=root.KanadeSync,A=root.KanadeSession,$=id=>document.getElementById(id);
- const CLOUD='https://kanade-score-studio.versionthree.chatgpt.site',server=(root.__KANADE_COLLAB_SERVER__||CLOUD).replace(/\/$/,'');
+ const CLOUD='https://kanade-studio-migration.trombonedaidai.workers.dev',server=(root.__KANADE_COLLAB_SERVER__||CLOUD).replace(/\/$/,'');
  let room=null,revision=-1,queue=[],busy=false,polling=false,timer=null,conflict=false,connected=false,history=[],future=[],backup=null,installedPrompt=null,shared=null,selectedPart='melody',projected=null,previewed=null;
  let confirmedName='',entering=false,lastPresence='',lastPresenceAt=0,presenceRequest=null;
  const clientId=C.uid(),nameInput=$('collabName'),inviteInput=$('collabInvite');
