@@ -189,7 +189,10 @@
     frame = requestAnimationFrame(() => {
       frame = 0;
       const loop = $('range-loop').checked && !recording && S.clipRange(range, video.duration);
-      if (loop && !video.paused && !video.seeking && video.currentTime >= loop.end) seek(loop.start, false);
+      if (loop && !video.paused && !video.seeking &&
+          (video.currentTime < loop.start - 0.001 || video.currentTime >= loop.end)) {
+        seek(loop.start, false);
+      }
       draw(ctx, video, strip, proposal?.map || mapper, options());
       $('seek').value = video.currentTime;
       const time = `${timeLabel(video.currentTime)} / ${timeLabel(readyVideo() ? video.duration : 0)}`;
