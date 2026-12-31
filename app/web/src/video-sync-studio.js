@@ -707,7 +707,9 @@
       const time = Number.isFinite(anchorTimeInput.valueAsNumber)
         ? anchorTimeInput.valueAsNumber : anchors[editingAnchor].video;
       const adjusted = Number((time + Number(button.dataset.anchorNudge)).toFixed(9));
-      anchorTimeInput.value = Math.max(0, Math.min(video.duration, adjusted));
+      const target = Math.max(0, Math.min(video.duration, adjusted));
+      anchorTimeInput.value = target;
+      seek(target);
       $('anchor-edit-error').textContent = '';
     };
   }
