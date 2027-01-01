@@ -8,7 +8,7 @@ const C = require('../src/core.js');
 const R = require('../src/renderer.js');
 const S = require('../src/video-sync.js');
 
-test('nudging an anchor previews the draft and only saves it on confirmation', async () => {
+test('opening an anchor keeps numeric focus optional and nudging previews until saved', async () => {
   const webRoot = path.join(__dirname, '..');
   const {document} = parseHTML(readFileSync(path.join(webRoot, 'video-sync.html'), 'utf8'));
   const byId = id => document.getElementById(id);
@@ -25,7 +25,9 @@ test('nudging an anchor previews the draft and only saves it on confirmation', a
   Object.defineProperty(partSelect, 'value', {get: () => String(partSelect.selectedIndex)});
   const time = byId('anchor-edit-time');
   Object.defineProperty(time, 'valueAsNumber', {get: () => time.value ? Number(time.value) : NaN});
-  time.select = () => {};
+  const controls = byId('anchor-edit-controls');
+  let focusedElement;
+  time.focus = controls.focus = function() { focusedElement = this; };
   const sandbox = {
     document,
     KanadeCore: C,
@@ -57,6 +59,8 @@ test('nudging an anchor previews the draft and only saves it on confirmation', a
   const savedTime = () => Number(document.querySelector('[data-video-time]').dataset.videoTime);
 
   edit();
+  assert.ok(focusedElement === controls, 'opening the editor should not focus the numeric input');
+  assert.equal(controls.getAttribute('tabindex'), '-1');
   nudge(-0.05);
   assert.equal(video.currentTime, 0);
   assert.equal(time.valueAsNumber, 0);
