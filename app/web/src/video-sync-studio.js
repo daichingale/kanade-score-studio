@@ -365,8 +365,7 @@
         input.value = point.video;
         input.max = video.duration;
         $('anchor-editor').hidden = false;
-        input.focus();
-        input.select();
+        $('anchor-edit-controls').focus();
       };
       const remove = document.createElement('button');
       remove.type = 'button';
