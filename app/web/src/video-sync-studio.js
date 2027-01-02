@@ -471,6 +471,7 @@
       media.addEventListener('error', failed, {once: true});
       signal.addEventListener('abort', aborted, {once: true});
       if (signal.aborted) aborted();
+      else if (media.error) failed();
       else if (time > 0) media.currentTime = time;
       else if (media.readyState >= 2) loaded();
     });
